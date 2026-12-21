@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """EggyAI Character Forge. Manual standalone preview, no player controls."""
+from dataclasses import replace
 import ctypes
 import io
 import time
@@ -11,12 +12,14 @@ import secrets
 import sqlite3
 import sys
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
+from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
+from forge import direct, spoken
 from jobs import Jobs
-from providers import Llama, Options, Piper
+from providers import Llama, Options, Piper, clean
 
 INK, PANEL, FIELD = "#14131c", "#201e2b", "#302d40"
 TEXT, DIM, GOLD, MINT = "#faf6f0", "#bcb7cc", "#ffcb83", "#73e2c6"
@@ -64,6 +67,11 @@ class Studio:
         self.turns = ()
         self.memory = memory or Memory(Path(os.environ.get("LOCALAPPDATA", Path.home())) /
                                        "EggyAI" / "notes.sqlite")
+        self.library = Library(self.memory.path.with_name("characters.sqlite"), CAST)
+        self.scene = None
+        self.actors = TWINS
+        self.continuous = False
+        self.profiles = self.read_profiles()
         self.paths = {key: "" for key in ("exe", "model", *TWINS)}
         self.notes, self.moods, self.voices = {}, {}, {}
         self.topic, self.input = tk.StringVar(), tk.StringVar()
@@ -82,15 +90,17 @@ class Studio:
         label(top, "EGGY AI    /    CHARACTER FORGE", MINT, 10, True).pack(side="left")
         self.language = combo(top, ("Dansk", "English"), self.change_language, 9)
         self.language.pack(side="right")
+        button(top, "Cast & scene", self.casting, MINT).pack(side="right", padx=(0, 10))
         button(top, "Local setup", self.setup).pack(side="right", padx=12)
         main = tk.Frame(root, bg=INK)
         main.pack(fill="both", expand=True, padx=20)
-        right = tk.Frame(main, bg=INK)
+        right = self.right = tk.Frame(main, bg=INK)
         right.pack(side="right", fill="y", padx=(14, 0))
         left = tk.Frame(main, bg=PANEL, padx=16, pady=12)
         left.pack(fill="both", expand=True)
         label(left, "BAWK FM    /    STUDIO 01", GOLD, 9, True).pack(fill="x")
-        label(left, "The Meathead Hour", TEXT, 20, True).pack(fill="x", pady=(1, 8))
+        self.heading = label(left, "The Meathead Hour", TEXT, 20, True)
+        self.heading.pack(fill="x", pady=(1, 8))
         bar = tk.Frame(left, bg=PANEL)
         bar.pack(fill="x")
         self.show = combo(bar, self.titles(), self.change_show, 22)
@@ -106,8 +116,7 @@ class Studio:
         scroll.pack(side="right", fill="y")
         self.page.configure(yscrollcommand=scroll.set)
         self.page.pack(fill="both", expand=True)
-        for name in TWINS:
-            self.page.tag_configure(name, foreground=COLORS[name], font=(FONT, 10, "bold"))
+        self.page.bind("<Double-Button-1>", self.edit_turn)
         self.page.tag_configure("line", spacing3=8)
         self.next = label(left, "", MINT, 10, True)
         self.next.pack(fill="x", pady=(0, 4))
@@ -137,9 +146,8 @@ class Studio:
             btn = button(controls, title, action, color)
             btn.pack(side="left", padx=(0, 6))
             setattr(self, key, btn)
-        self.cards = {}
-        for name in TWINS:
-            self.card(right, name)
+        self.run_btn = button(controls, "Draft to end", self.finish, GOLD)
+        self.rebuild_cards()
         label(root, color=DIM, textvariable=self.status, size=10,
               wraplength=830, justify="left").pack(fill="x", padx=20, pady=10)
         self.topic.trace_add("write", self.invalidate)
@@ -149,15 +157,190 @@ class Studio:
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
 
+    def read_profiles(self):
+        try:
+            return self.library.cards(self.lang)
+        except (sqlite3.Error, OSError, TypeError, ValueError):
+            messagebox.showwarning("Local library", "Local cards unavailable. Built-ins still work.", parent=self.root)
+            return self.library.builtins(self.lang)
+
+    def rebuild_cards(self):
+        for widget in self.right.winfo_children():
+            widget.destroy()
+        self.cards, self.moods, self.notes, self.voices = {}, {}, {}, {}
+        for i, name in enumerate(self.actors):
+            self.paths.setdefault(name, "")
+            self.page.tag_configure("actor" + str(i), foreground=(GOLD, MINT)[i], font=(FONT, 10, "bold"))
+            self.card(self.right, name)
+            if self.paths[name]:
+                self.voices[name].configure(text="Voice ✓", fg=MINT)
+
+    def casting(self):
+        self.invalidate()
+        panel = tk.Toplevel(self.root, bg=PANEL, padx=18, pady=14)
+        panel.title("EggyAI   /   Cast & scene")
+        panel.transient(self.root)
+        panel.grab_set()
+        cards = self.read_profiles()
+        label(panel, "01    /    CAST", MINT, 11, True).pack(fill="x")
+        selectors = []
+        solo = "— Solo —"
+        for i in range(2):
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x", pady=4)
+            label(row, f"Host {i+1}", DIM, width=9).pack(side="left")
+            box = combo(row, ([solo] if i else []) + list(cards), lambda e: None, 32)
+            box.set(self.actors[i] if i < len(self.actors) else solo)
+            box.pack(side="left", fill="x", expand=True)
+            selectors.append(box)
+            button(row, "Profile…", lambda n=i: edit(n)).pack(side="left", padx=(8, 0))
+
+        def edit(index, new=False):
+            name = selectors[index].get()
+            if not new and name == solo:
+                return
+            def saved(key):
+                cards.update(self.read_profiles())
+                for j, selector in enumerate(selectors):
+                    selector.configure(values=([solo] if j else []) + list(cards))
+                selectors[index].set(key)
+            self.edit_card(panel, "" if new else name, {} if new else cards[name], saved)
+
+        def shuffle():
+            chosen = random_cast(cards, 1 if selectors[1].get() == solo else 2)
+            for box, host in zip(selectors, chosen):
+                box.set(host)
+        tools = tk.Frame(panel, bg=PANEL)
+        tools.pack(fill="x", pady=4)
+        button(tools, "New character", lambda: edit(0, True), MINT).pack(side="left")
+        button(tools, "Random cast", shuffle).pack(side="left", padx=8)
+        label(tools, "Select Solo under Host 2", DIM, 9).pack(side="right")
+        label(panel, "02    /    SCENE DIRECTOR", GOLD, 11, True).pack(fill="x", pady=(12, 4))
+        templates = (*TEMPLATES[self.lang], CUSTOM[self.lang])
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x", pady=4)
+        def fill(event=None):
+            for var, value in zip(fields, templates[template.current()][1:]):
+                var.set(value)
+
+        def roll():
+            template.current(secrets.randbelow(len(templates)-1))
+            fill()
+            shuffle()
+
+        template = combo(row, [t[0] for t in templates], fill, 25)
+        template.pack(side="left", fill="x", expand=True)
+        button(row, "Roll cast + scene", roll, GOLD).pack(side="right", padx=(8, 0))
+        fields = []
+        for title in ("Situation", "Host 1 goal", "Host 2 goal", "Complication", "Escalation", "Ending"):
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            label(row, title, DIM, width=14).pack(side="left")
+            var = tk.StringVar()
+            fields.append(var)
+            widget = entry(row, var)
+            widget.configure(width=53)
+            widget.pack(side="left", fill="x", expand=True, ipady=3)
+        fill()
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x", pady=8)
+        label(row, "Max lines", DIM).pack(side="left")
+        limit = combo(row, (4, 6, 8, 10, 12, 16, 20, 30, 40), lambda e: None, 5)
+        limit.set("10")
+        limit.pack(side="left", padx=8)
+        label(row, "Target seconds · estimated", DIM).pack(side="left")
+        duration = combo(row, (15, 30, 45, 60, 90, 120, 180, 300), lambda e: None, 6)
+        duration.set("45")
+        duration.pack(side="left", padx=8)
+        if self.scene:
+            template.set(self.scene.template[0])
+            for var, value in zip(fields, self.scene.template[1:]):
+                var.set(value)
+            fields[0].set(self.topic.get())
+            limit.set(str(self.scene.limit))
+            duration.set(str(self.scene.seconds))
+        warning = label(panel, "Starting replaces the current script and unsaved notes.", DIM, 9)
+        warning.pack(fill="x", pady=(2, 8))
+
+        def start(classic=False):
+            try:
+                actors = tuple(box.get() for box in selectors if box.get() != solo)
+                plan = () if classic else (template.get(), *(clean(var.get()) for var in fields))
+                scene = None if classic else Scene(actors, plan, int(limit.get()), int(duration.get()))
+            except ValueError as exc:
+                warning.configure(text=str(exc) + "  ·  Check all fields (1–160 characters).", fg=GOLD)
+                return
+            panel.destroy()
+            self.activate(scene)
+
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x")
+        button(row, "Classic twins", lambda: start(True)).pack(side="left")
+        button(row, "Start scene", start, MINT).pack(side="right")
+        button(row, "Cancel", panel.destroy).pack(side="right", padx=8)
+        return panel
+
+    def edit_card(self, parent, name, card, saved):
+        panel = tk.Toplevel(parent, bg=PANEL, padx=16, pady=14)
+        panel.title("Character library   /   " + self.lang.upper())
+        panel.transient(parent)
+        panel.grab_set()
+        panel.bind("<Destroy>", lambda e: parent.grab_set() if e.widget == panel and parent.winfo_exists() else None)
+        builtin = name in CAST
+        title = "Save a copy" if builtin else "Edit character" if name else "New character"
+        label(panel, title, MINT, 14, True).pack(fill="x", pady=(0, 6))
+        values = {}
+        for key, title in (("name", "Name"), *FIELDS.items()):
+            row = tk.Frame(panel, bg=PANEL)
+            row.pack(fill="x", pady=3)
+            label(row, title, DIM, width=25).pack(side="left")
+            values[key] = tk.StringVar(value=name if key == "name" else card.get(key, ""))
+            widget = entry(row, values[key])
+            widget.configure(width=47)
+            widget.pack(side="left", ipady=3)
+            if key == "name" and name and not builtin:
+                widget.configure(state="readonly", readonlybackground=FIELD)
+        row = tk.Frame(panel, bg=PANEL)
+        row.pack(fill="x", pady=8)
+        for key, title, options, default in (
+                ("mood", "Mood", MOODS[self.lang], MOODS[self.lang][0]),
+                ("speed", "Rate", (.75, .85, .91, 1.0, 1.08, 1.2, 1.4), 1.0),
+                ("volume", "Level %", (20, 35, 50, 65, 80, 90, 100), 65)):
+            label(row, title, DIM).pack(side="left")
+            options = tuple(dict.fromkeys((*options, card.get(key, default))))
+            values[key] = combo(row, options, lambda e: None, 14 if key == "mood" else 6)
+            values[key].set(str(card.get(key, default)))
+            values[key].pack(side="left", padx=8)
+        hint = "Use a new name to copy this built-in." if builtin else "The last three text fields are optional."
+        warning = label(panel, hint, DIM, 10)
+        warning.pack(fill="x", pady=6)
+
+        def store():
+            data = {k: v.get() for k, v in values.items()}
+            try:
+                key = self.library.save(self.lang, data.pop("name"), data,
+                                        editing=name if name and not builtin else None)
+            except ValueError as exc:
+                warning.configure(text=str(exc), fg=GOLD)
+                return
+            except (OSError, sqlite3.Error):
+                warning.configure(text="Could not save the local library.", fg=GOLD)
+                return
+            saved(key)
+            panel.destroy()
+
+        button(panel, "Save locally", store, MINT).pack(side="right")
+        button(panel, "Cancel", panel.destroy).pack(side="right", padx=8)
+
     def titles(self):
         return [s["title"] for s in SHOWS[self.lang]]
 
     def card(self, parent, name):
         box = tk.Frame(parent, bg=PANEL, padx=14, pady=12)
-        box.pack(fill="both", expand=True, pady=(0, 10 if name == "Grog" else 0))
+        box.pack(fill="both", expand=True, pady=(0, 10 if name == self.actors[0] else 0))
         head = tk.Frame(box, bg=PANEL)
         head.pack(fill="x")
-        label(head, name, COLORS[name], 16, True).pack(side="left")
+        label(head, name, (GOLD, MINT)[self.actors.index(name)], 14, True, wraplength=220, justify="left").pack(side="left")
         button(head, "Profile", lambda: self.profile(name)).pack(side="right")
         self.cards[name] = label(box, color=TEXT, wraplength=280, justify="left")
         self.cards[name].pack(fill="x", pady=(5, 9))
@@ -178,8 +361,8 @@ class Studio:
         self.voices[name].pack(side="right")
 
     def profile(self, name):
-        card = CAST[name][self.lang]
-        messagebox.showinfo(card["role"], "\n\n".join(card[k] for k in ("bio", "voice", "belief", "example")),
+        card = self.profiles[name]
+        messagebox.showinfo(card["role"], "\n\n".join(card[k] for k in FIELDS if k in card),
                             parent=self.root)
 
     def save(self, name, forget=False):
@@ -192,10 +375,10 @@ class Studio:
             self.status.set("Could not save. Check local storage and use plain text up to 240 characters.")
 
     def load_cards(self):
-        for i, name in enumerate(TWINS):
-            self.cards[name].configure(text=CAST[name][self.lang]["belief"])
+        for i, name in enumerate(self.actors):
+            self.cards[name].configure(text=self.profiles[name]["belief"])
             self.moods[name].configure(values=MOODS[self.lang])
-            self.moods[name].current(4 if i == 0 else 0)
+            self.moods[name].set(self.profiles[name]["mood"])
             try:
                 self.notes[name].set(self.memory.read(self.lang, name))
             except (sqlite3.Error, OSError, ValueError):
@@ -208,7 +391,7 @@ class Studio:
         if path:
             self.invalidate()
             self.paths[key] = path
-            if key in TWINS:
+            if key in self.actors:
                 self.voices[key].configure(text="Voice ✓", fg=MINT)
             self.status.set("Selected " + Path(path).name + " for this session.")
 
@@ -226,7 +409,7 @@ class Studio:
         label(panel, f"Python {sys.version_info.major}.{sys.version_info.minor} ({runtime})    ·    Piper {piper}",
               MINT, 11, True).pack(fill="x")
         for key, title, ext in (("exe", "AI   ·   llama-completion", "exe"), ("model", "AI   ·   Qwen", "gguf"),
-                                ("Grog", "Grog   ·   Piper", "onnx"), ("Trog", "Trog   ·   Piper", "onnx")):
+                                *((name, name + " · Piper", "onnx") for name in self.actors)):
             row = tk.Frame(panel, bg=PANEL)
             row.pack(fill="x", pady=6)
             label(row, title, width=22).pack(side="left")
@@ -236,18 +419,31 @@ class Studio:
                 self.pick(k, e, panel)
                 display.configure(text=Path(self.paths[k]).name or "Optional")
             button(row, "Browse…", browse).pack(side="right")
-        label(panel, "Choose one voice for both twins or two matching voices. Review text before rendering.\n"
+        label(panel, "Choose one shared voice or individual matching voices. Review text before rendering.\n"
               "Trusted local providers only. Paths last until exit. No auto-downloads.", DIM, 10,
               justify="left").pack(fill="x", pady=8)
         button(panel, "Done", panel.destroy, MINT).pack(anchor="e")
 
     def change_language(self, event=None):
         self.lang = ("da", "en")[self.language.current()]
-        self.show.configure(values=self.titles())
-        self.show.current(self.index)
-        for name in TWINS:
-            self.paths[name] = ""
-            self.voices[name].configure(text="Voice…", fg=TEXT)
+        self.paths = {k: self.paths[k] for k in ("model", "exe")}
+        self.activate(None)
+
+    def activate(self, scene):
+        self.invalidate()
+        self.scene = scene
+        self.actors = scene.actors if scene else TWINS
+        self.profiles = self.read_profiles()
+        self.rebuild_cards()
+        self.heading.configure(text="Character Forge" if scene else "The Meathead Hour")
+        if scene:
+            self.show.configure(values=[scene.template[0]], state="disabled")
+            self.show.current(0)
+            self.run_btn.pack(side="left")
+        else:
+            self.show.configure(values=self.titles(), state="readonly")
+            self.show.current(self.index)
+            self.run_btn.pack_forget()
         self.load_scene()
         self.load_cards()
 
@@ -259,6 +455,12 @@ class Studio:
         self.load_scene()
 
     def load_scene(self):
+        if self.scene:
+            self.topic.set(self.scene.template[1])
+            self.input.set("")
+            self.refresh(())
+            self.status.set("Choose AI reply or Draft to end. Double-click dialogue to edit before rendering.")
+            return
         self.topic.set(self.titles()[self.index])
         self.input.set("")
         self.refresh(episode(self.lang, self.index))
@@ -272,19 +474,44 @@ class Studio:
         if not append:
             self.page.delete("1.0", "end")
         for turn in (turns[-1:] if append else turns):
-            self.page.insert("end", turn.speaker.upper() + "   ", turn.speaker)
+            self.page.insert("end", turn.speaker.upper() + "   ", "actor" + str(self.actors.index(turn.speaker)))
             self.page.insert("end", turn.line + "\n", "line")
         self.page.configure(state="disabled")
         self.page.see("end")
-        name = next_actor(turns)
-        self.next.configure(text=f"{name}   /   Type a line or choose AI reply", fg=COLORS[name])
+        name = next_actor(turns, self.actors)
+        hint = "Type a line or choose AI reply"
+        if self.scene:
+            hint = f"Line {len(turns)+1} of {self.scene.limit} max  ·  ~{self.scene.seconds} s target"
+        if self.scene and self.scene.done(turns):
+            self.next.configure(text="Scene complete   /   Review or double-click to edit", fg=MINT)
+        else:
+            self.next.configure(text=f"{name}   /   {hint}", fg=(GOLD, MINT)[self.actors.index(name)])
         self.buttons()
+
+    def edit_turn(self, event):
+        if self.pending or self.listening:
+            return
+        i = int(self.page.index(f"@{event.x},{event.y}").split(".")[0]) - 1
+        if not 0 <= i < len(self.turns):
+            return
+        text = simpledialog.askstring("Edit dialogue", self.turns[i].speaker,
+                                      initialvalue=self.turns[i].line, parent=self.root)
+        if text is not None:
+            try:
+                line = replace(self.turns[i], line=spoken(text))
+                self.refresh((*self.turns[:i], line, *self.turns[i+1:]))
+                self.status.set("Edited. Review the script before rendering.")
+            except ValueError:
+                self.status.set("Use one spoken line of up to 160 characters without stage directions.")
+        return "break"
 
     def add(self, event=None):
         if self.pending or self.listening:
             return
         try:
-            self.refresh(add_line(self.turns, self.input.get()))
+            if self.scene and self.scene.done(self.turns):
+                return
+            self.refresh(add_line(self.turns, self.input.get(), self.actors))
             self.input.set("")
             self.status.set("Line added. Review before rendering.")
         except ValueError:
@@ -300,12 +527,19 @@ class Studio:
         count = len(self.turns)
         first = count - len(selection(self.turns, self.scope.get())) + 1
         self.range.configure(text=f"Lines {first}–{count} of {count}" if count else "No lines")
-        for btn, active in ((self.add_btn, ready), (self.write_btn, ready),
+        can_add = ready and not (self.scene and self.scene.done(self.turns))
+        for btn, active in ((self.add_btn, can_add), (self.write_btn, can_add), (self.run_btn, can_add),
                             (self.undo_btn, ready and self.turns), (self.render_btn, ready and self.turns),
                             (self.play_btn, ready and self.clip), (self.stop_btn, not ready)):
             btn.configure(state="normal" if active else "disabled")
 
-    def write(self):
+    def finish(self):
+        if self.scene:
+            self.write(True)
+
+    def write(self, continuous=False):
+        if self.pending or self.listening or (self.scene and self.scene.done(self.turns)):
+            return
         if self.input.get().strip():
             self.status.set("Add or clear your typed line before asking for a reply.")
             return
@@ -314,32 +548,37 @@ class Studio:
             return
         self.invalidate()
         script = self.turns
-        actor = next_actor(script)
+        actor = next_actor(script, self.actors)
         mood, note, topic = self.moods[actor].get(), self.notes[actor].get(), self.topic.get()
         model = Llama(self.paths["exe"], self.paths["model"])
         options = Options(lang=self.lang, seed=secrets.randbelow(2**30))
         self.pending = "text"
         self.status.set(f"{actor} is improvising locally…")
-        self.jobs.submit(lambda cancel: improvise(script, topic, mood, note, model, options, cancel))
+        self.continuous = continuous
+        if self.scene:
+            scene, profiles = self.scene, self.profiles
+            self.jobs.submit(lambda cancel: direct(scene, profiles, script, topic, mood, note, model, options, cancel))
+        else:
+            self.jobs.submit(lambda cancel: improvise(script, topic, mood, note, model, options, cancel))
         self.buttons()
 
     def speak(self):
-        path = self.paths["Grog"] or self.paths["Trog"]
+        path = next((self.paths[k] for k in self.actors if self.paths[k]), "")
         if not path:
-            self.status.set("Choose a local Piper voice with Voice… on either character.")
+            self.status.set("Choose a local Piper voice with Voice… on a character.")
             return
         self.invalidate()
         self.approved = selection(self.turns, self.scope.get())
-        self.speakers = {name: Piper(self.paths[name] or path) for name in TWINS}
+        self.speakers = {name: Piper(self.paths[name] or path) for name in self.actors}
         self.batch(0)
         self.status.set(f"Preparing {min(AUDIO_BATCH, len(self.approved))} of {len(self.approved)} lines locally…")
         self.buttons()
 
     def batch(self, start):
         lines = self.approved[start:start+AUDIO_BATCH]
-        lang, speakers = self.lang, self.speakers
+        lang, speakers, profiles = self.lang, self.speakers, self.profiles
         self.pending = "audio" if start == 0 else "next"
-        self.jobs.submit(lambda cancel: render(lines, speakers, lang, cancel))
+        self.jobs.submit(lambda cancel: render(lines, speakers, lang, cancel, profiles))
 
     def listen(self):
         if not self.clip or self.pending or self.listening:
@@ -362,7 +601,8 @@ class Studio:
         self.offset = end
         more = end < len(self.approved)
         with wave.open(io.BytesIO(clip)) as w:
-            self.until = time.monotonic() + w.getnframes() / w.getframerate() + (.34 if more else .2)
+            gap = self.approved[end-1].pause_ms / 1000 if more else .2
+            self.until = time.monotonic() + w.getnframes() / w.getframerate() + gap
         if more:
             self.batch(end)
         self.buttons()
@@ -382,6 +622,7 @@ class Studio:
             self.playing = None
 
     def stop(self):
+        self.continuous = False
         self.jobs.cancel()
         self.pending = self.buffered = None
         self.listening = False
@@ -407,8 +648,14 @@ class Studio:
                 self.stop()
                 self.status.set(elapsed)
             elif kind == "text":
+                again, self.continuous = self.continuous, False
                 self.refresh((*self.turns, value))
-                self.status.set("AI draft added. Review before rendering or undo to retry.")
+                if self.scene and self.scene.done(self.turns):
+                    self.status.set("Scene complete. Review or edit the dialogue before rendering.")
+                elif again:
+                    self.finish()
+                else:
+                    self.status.set("AI draft added. Review before rendering or undo to retry.")
             elif kind == "audio":
                 self.clip = value
                 self.status.set(f"Ready in {elapsed} s. Press Listen." +

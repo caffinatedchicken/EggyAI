@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from forge import Memory, episode
+from casting import Scene, TEMPLATES
 from studio import Studio
 from test_forge import voice
 
@@ -172,6 +173,62 @@ class Window(unittest.TestCase):
             self.wait()
         self.assertEqual(app.turns[:-1], before)
         self.assertEqual(app.turns[-1].line, "Hide the exercise bike.")
+
+    def test_cast_and_finish_then_review(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        panel = app.casting()
+        self.root.update()
+        def all_widgets(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from all_widgets(child)
+        def click(title):
+            next(w for w in all_widgets(panel) if w.winfo_class() == "Button"
+                 and w.cget("text") == title).invoke()
+            self.root.update()
+        click("New character")
+        editor = next(w for w in panel.winfo_children() if w.winfo_class() == "Toplevel")
+        for i, field in enumerate(w for w in all_widgets(editor) if w.winfo_class() == "Entry"):
+            field.insert(0, "Rita" if not i else f"Card field {i}")
+        click("Save locally")
+        self.assertIn("Rita", app.library.cards("en"))
+        boxes = [w for w in all_widgets(panel) if w.winfo_class() == "TCombobox"]
+        boxes[1].set("Stoner Dave")
+        boxes[3].set("4")
+        click("Start scene")
+        self.assertEqual(app.actors, ("Rita", "Stoner Dave"))
+        self.assertTrue(app.run_btn.winfo_ismapped())
+        self.assertGreaterEqual(app.run_btn.winfo_width(), app.run_btn.winfo_reqwidth())
+        app.paths.update(exe="fixture", model="fixture", Rita="voice")
+        with patch("studio.Llama.generate", side_effect=["Who ordered chicken?", "Dude, that was the microphone.",
+                                                        "Twelve whole birds?", "You said surround sound."]), \
+             patch("studio.Piper.render", return_value=voice()) as synth:
+            app.run_btn.invoke()
+            self.wait()
+            self.assertEqual(len(app.turns), 4, app.status.get())
+            self.assertEqual(app.turns[-1].phase, "ending")
+            self.assertEqual(str(app.write_btn["state"]), "disabled")
+            synth.assert_not_called()
+            app.render_btn.invoke()
+            self.wait()
+            self.assertEqual(synth.call_count, 4)
+            self.assertTrue(app.clip)
+            with patch("studio.simpledialog.askstring", return_value="Who paid for dinner?"):
+                app.edit_turn(type("Click", (), {"x": 1, "y": 1})())
+            self.assertEqual(app.turns[0].line, "Who paid for dinner?")
+            self.assertFalse(app.clip)
+        app.undo()
+        self.assertEqual(str(app.write_btn["state"]), "normal")
+        app.activate(Scene(("Brian",), TEMPLATES["en"][2]))
+        app.input.set("Solo.")
+        app.add()
+        app.input.set("Still solo.")
+        app.add()
+        self.assertEqual([t.speaker for t in app.turns], ["Brian", "Brian"])
+        app.activate(None)
+        self.assertEqual(app.turns, episode("en", 0))
 
     def test_controls_fit(self):
         app = self.ui

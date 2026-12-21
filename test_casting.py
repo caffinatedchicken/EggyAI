@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock
+
+from casting import Library, MOODS, Scene, TEMPLATES, random_cast
+from forge import CAST, Memory, Options, Turn, direct, render, spoken
+from test_forge import voice
+
+
+class Casting(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.library = Library(Path(folder.name)/"characters.sqlite", CAST)
+        self.cards = self.library.cards("en")
+        self.cancel = threading.Event()
+        self.scene = Scene(("Trog", "Stoner Dave"), TEMPLATES["en"][0], 6, 90)
+
+    def test_local_library_keeps_identity_and_note_separate(self):
+        self.assertFalse(self.library.path.exists())
+        original = self.cards["Trog"].copy()
+        self.library.save("en", "Flo", original)
+        notes = Memory(self.library.path.with_name("notes.sqlite"))
+        notes.save("en", "Flo", "Dave ate my dinner.")
+        fresh = Library(self.library.path, CAST)
+        self.assertEqual(fresh.cards("en")["Flo"], original)
+        self.assertNotIn("Flo", fresh.cards("da"))
+        for name in ("Flo", "FLO", "Trog", "Ｇｒｏｇ", "exe", "model", "a/b"):
+            with self.assertRaises(ValueError):
+                fresh.save("en", name, original)
+        fresh.save("en", "Flo", dict(original, role="Engineer"), editing="Flo")
+        self.assertEqual(fresh.cards("en")["Flo"]["role"], "Engineer")
+        self.assertEqual(fresh.cards("en")["Trog"], original)
+        self.assertEqual(notes.read("en", "Flo"), "Dave ate my dinner.")
+        notes.save("en", "Flo", "")
+        self.assertEqual(fresh.cards("en")["Flo"]["example"], original["example"])
+
+    def test_limits_and_cast(self):
+        for lang in MOODS:
+            cards = self.library.cards(lang)
+            for name in cards:
+                self.library.save(lang, name + " II", cards[name])
+            self.assertEqual(len(self.library.cards(lang)), len(cards)*2)
+            self.assertEqual(len(set(random_cast(cards))), 2)
+            self.assertEqual(len(random_cast(cards, 1)), 1)
+        for cast in ((), ("Grog", "Grog"), ("Brian", "Trog", "Grog")):
+            with self.assertRaises(ValueError):
+                Scene(cast, self.scene.template)
+        for key, value in (("speed", 0), ("volume", 105), ("example", "<|end|>"), ("bio", "")):
+            with self.assertRaises(ValueError):
+                self.library.save("en", "Flo", dict(self.cards["Brian"], **{key: value}))
+
+    def test_complete_comedy_with_reviewed_audio(self):
+        model = Mock()
+        lines = ["Where is my chicken?", "Dude, that depends on your definition of inside.",
+                 "Is that my dinner crunching?", "The microphone has the munchies.",
+                 "Why are twelve chickens demanding payment?", "Dude, you ordered a family bucket."]
+        model.generate.side_effect = lines
+        turns = ()
+        while not self.scene.done(turns):
+            turn = direct(self.scene, self.cards, turns, self.scene.template[1], "Suspicious",
+                          "Check the gravy." if len(turns) % 2 == 0 else "", model, Options(lang="en"), self.cancel)
+            turns += (turn,)
+        self.assertEqual([t.line for t in turns], lines)
+        self.assertEqual([t.speaker for t in turns], list(self.scene.actors)*3)
+        self.assertEqual([t.phase for t in turns],
+                         ["opening", "reply", "complication", "reply", "escalation", "ending"])
+        for i, call in enumerate(model.generate.call_args_list):
+            system, raw = call.args[:2]
+            data = json.loads(raw)
+            self.assertNotIn("brother", system)
+            self.assertEqual(data["character"]["example"], self.cards[turns[i].speaker]["example"])
+            self.assertEqual(data["objective"], self.scene.template[2 + i % 2])
+            self.assertEqual(data["audience"], self.scene.actors[1-i%2])
+            self.assertEqual(bool(data["note"]), i % 2 == 0)
+            self.assertEqual(turns[i].delivery, "Suspicious")
+        self.assertEqual(data["opening"], lines[0])
+        with self.assertRaisesRegex(ValueError, "complete"):
+            direct(self.scene, self.cards, turns, "Title", "Deadpan", "", model, Options(lang="en"), self.cancel)
+        self.assertEqual(model.generate.call_count, 6)
+        actors = {name: Mock() for name in self.scene.actors}
+        for v in actors.values():
+            v.render.return_value = voice()
+        render(turns, actors, "en", self.cancel, self.cards)
+        for i, name in enumerate(self.scene.actors):
+            calls = actors[name].render.call_args_list
+            self.assertEqual([c.args[0] for c in calls], lines[i::2])
+            self.assertEqual(calls[0].args[1].speed, self.cards[name]["speed"])
+
+    def test_monologue_and_time_budget(self):
+        scene = Scene(("Brian",), TEMPLATES["da"][2], 12, 10)
+        model = Mock()
+        model.generate.side_effect = ["Hvem har bestilt alle de blå tallerkener til min stue?",
+                                      "Jeg maler hele butikken inden kaffen er blevet kold.",
+                                      "Auktionen starter nu!", "Solgt til opvaskeren."]
+        turns = ()
+        while not scene.done(turns):
+            turn = direct(scene, self.library.cards("da"), turns, "Kunst", "Søvnig", "",
+                          model, Options(), self.cancel)
+            self.assertEqual(turn.speaker, "Brian")
+            turns += (turn,)
+        data = json.loads(model.generate.call_args.args[1])
+        self.assertEqual(data["audience"], "lyttere")
+        self.assertNotIn("partner_role", data)
+        self.assertEqual(turns[-1].phase, "ending")
+        self.assertLess(len(turns), scene.limit)
+
+    def test_loop_is_redirected_then_closed(self):
+        model = Mock()
+        turns = (Turn("Trog", "Who stole dinner?"),)
+        model.generate.side_effect = [turns[0].line, "The caller wants an apology.",
+                                      turns[0].line, "Fine, send him the gravy."]
+        for phase in ("interrupt", "ending"):
+            turn = direct(self.scene, self.cards, turns, "Dinner", "Deadpan", "", model,
+                          Options(lang="en"), self.cancel)
+            self.assertEqual(turn.phase, phase)
+            self.assertEqual(turn.interrupt, phase == "interrupt")
+            turns += (turn,)
+        self.assertTrue(self.scene.done(turns))
+
+    def test_cues_never_go_to_piper(self):
+        for text in ("Dave: hi.", "(sighs)", "*cough*", "SFX — door.", "[pause]"):
+            with self.assertRaises(ValueError):
+                spoken(text)
+        actor = Mock()
+        actor.render.return_value = voice()
+        turn = Turn("Brian", "Sold!", delivery="Delighted", effect="bell", interrupt=True)
+        render((turn,), {"Brian": actor}, "en", self.cancel, self.cards)
+        self.assertEqual(actor.render.call_args.args[0], "Sold!")

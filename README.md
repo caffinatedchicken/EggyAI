@@ -1,6 +1,6 @@
 # EggyAI · Character Forge
 
-**The Meathead Hour** is a local, two-actor radio studio for Grog and Trog. Write the twins yourself, play a prepared scene, or ask a local model for one line at a time. This is an experimental standalone Windows preview. MANTRA stays independent.
+**The Meathead Hour** is the original twin show in a local radio studio for solo and two-person scenes. Write the twins yourself, play a prepared scene, or ask a local model for one line at a time. This is an experimental standalone Windows preview. MANTRA stays independent.
 
 > **Grog** — Keys live on floor now.
 >
@@ -19,7 +19,18 @@ py -3.12 -m venv .venv
 
 For text alone you can also start the script directly with `py -3.12 studio.py`. The interface uses English labels. Scenes, character cards, notes and model prompts support Danish and English.
 
-## Try it
+## Cast a scene
+
+1. Choose English or Danish first. Open **Cast & scene**. Pick two different hosts, or set Host 2 to **Solo**. **Random cast** keeps the current cast size. **Roll cast + scene** also picks a scenario.
+2. Try **Trog** and **Stoner Dave** in **Missing chicken** for six lines. Change the situation, objectives, two complications or ending before pressing **Start scene**. **Custom** starts with a blank situation. Starting replaces the current script. **Classic twins** returns to the original unbounded editor. Changing language also returns to that editor and clears session voices.
+3. Choose your existing local Qwen 2B setup. **AI reply** drafts one line. **Draft to end** requests one at a time until the director finishes, the limit is reached, a draft fails twice or you press **Stop**. Stop keeps completed lines. The time target estimates 150 words per minute plus pauses. The maximum line count is a hard limit. An early ending may be requested after repeated stalls. No automatic voice playback.
+4. Type your own lines or double-click dialogue to edit. Undo the ending to try another take. Approve only the lines you want voiced. Changing the script invalidates earlier audio approval. Speaker, mood, pause and scene phase are stored separately from speech. Marked stage directions are rejected. Always review for unmarked narration. Effect and interruption metadata do not yet drive sound effects or overlapping voices.
+
+**New character** saves a local card for the current language. Use **Profile…** in the casting window to edit a saved card or make a renamed copy of a built-in. A saved change applies when you start a new scene. Profiles live in plain text in the local SQLite database at %LOCALAPPDATA%\EggyAI\characters.sqlite. The model never writes to the library. Your notes use a separate database. A card has a default mood, rate and voice level. Live mood and Piper file selections only last for the session. Use one matching voice for the cast or pick one per actor.
+
+This preview has five editable scenario templates. Template edits and scripts last until reset or exit. Scheduling, relationship history, news, MANTRA control and larger casts are outside this prototype.
+
+## Classic twins
 
 - Start in **Dansk** with **Stille tanker**. Read the script, click **Voice…** on Grog and select your Danish Piper `.onnx`. Keep the matching `.onnx.json` beside it. One voice plays both twins at different speeds. A second voice is optional and must match the language and sample rate. Press **Approve + render**, then **Listen**. Playback uses the default Windows device. Each line starts a fresh Piper process, so a scene may take a little while.
 - For free dialogue choose **Open mic** or **Åben mikrofon**. Enter a situation, type the first line for Grog and press **Add line**. The twins take turns. **Undo** removes the last line. Switching scenes, resetting or changing languages replaces the script. Language changes also clear the voice selections.
