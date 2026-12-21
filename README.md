@@ -47,6 +47,8 @@ This preview has six editable scenario templates. Scheduling, news, MANTRA contr
 
 ## Direct a scene
 
+- Try **Dead air** with **World's Most Boring Man** and **Tin Foil DJ**. Change the situation to “the problem with microwaves” in **Cast & scene** or **DIRECTOR**. The scene switches to **Custom**. The director replaces the built-in sponsor goals, events and ending with prompts about the new problem. Fields you rewrote yourself stay in place. Review the fields in **Cast & scene**.
+- Changing subjects partway through a directed scene keeps the script, speaker order, time budget and pinned facts. The model starts the new topic without the previous dialogue or event cues. To develop the same story while keeping that context, add a fact in **Scene memory** instead. **Reset scene** returns to the situation you started with.
 - Try **Cast & scene** → **Grog** and **Trog** → **Protein ransom** → **Start scene**. In Danish the template is **Protein som løsesum**. Try six lines and **Draft to end**. Check whether the twins negotiate over three buckets of protein powder and how they use the stairs in the ending.
 - Use **DIRECTOR** above the script to change what happens next. Use **Scene memory** to pin up to 160 characters of shared facts, such as “The lift is broken. The buckets are empty.” Changing the situation keeps these facts. Clear the field and confirm to unpin. New scenes, reset, language changes and exit clear the facts. They never update profiles or relationships.
 - The field below the script is spoken dialogue. **Add line** inserts it as the named host. Leave it empty for **AI reply**. Only script lines go to speech. Review drafts for paraphrased instructions before approving them.

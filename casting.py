@@ -150,13 +150,31 @@ TEMPLATES = {
 }
 
 CUSTOM = {
-    "en": ("Custom", "", "Win the audience over.", "Find a flaw in the plan.",
-           "An unexpected witness turns up.", "You discover the microphone was live the whole time.",
-           "End with a short callback to the opening."),
-    "da": ("Custom", "", "Vind publikum over på din side.", "Find en fejl i planen.",
-           "Et uventet vidne dukker op.", "Mikrofonen har været tændt hele tiden.",
-           "Afslut med en kort pointe om starten."),
+    "en": ("Custom", "", "Propose a very specific solution to this problem in your own style.",
+           "Challenge that solution with a detail the other host overlooked.",
+           "The proposed solution backfires in an unexpected way.",
+           "The very detail everyone dismissed becomes the biggest problem.",
+           "Resolve the problem with a short callback to the opening."),
+    "da": ("Custom", "", "Foreslå en helt konkret løsning på problemet i din egen stil.",
+           "Udfordr løsningen med en detalje, som den anden vært overså.",
+           "Den foreslåede løsning giver bagslag på en uventet måde.",
+           "Den detalje, alle afviste, bliver pludselig det største problem.",
+           "Løs problemet med en kort pointe, der spiller på starten."),
 }
+
+
+def topic_key(text):
+    return " ".join(text.casefold().split()).rstrip(".!?")
+
+
+def template_for_topic(template, topic, lang):
+    """Replace inherited plot cues together, preserving individually edited fields."""
+    original = next((t for t in TEMPLATES[lang] if t[0] == template[0]), None)
+    if original is None or topic_key(topic) == topic_key(original[1]):
+        return template
+    custom = CUSTOM[lang]
+    return (custom[0], topic, *(custom[i] if template[i] == original[i] else template[i]
+                               for i in range(2, 7)))
 
 
 def random_cast(names, count=2):

@@ -12,7 +12,7 @@ import sqlite3
 import unicodedata
 import wave
 
-from casting import MOODS, actor_name
+from casting import CUSTOM, MOODS, actor_name, template_for_topic, topic_key
 from providers import Discard, Options, TextProvider, VoiceProvider, clean
 
 TWINS = ("Grog", "Trog")
@@ -44,6 +44,7 @@ class Turn:
     interrupt: bool = False
     redirected: bool = False
     story_event: str = ""
+    situation: str = ""
 
 
 @dataclass(frozen=True)
@@ -64,9 +65,9 @@ def next_actor(turns, actors=TWINS):
     return actors[len(turns) % len(actors)]
 
 
-def add_line(turns, text, actors=TWINS):
+def add_line(turns, text, actors=TWINS, *, situation=""):
     actor = next_actor(turns, actors)
-    return (*turns, Turn(actor, spoken(text, actor)))
+    return (*turns, Turn(actor, spoken(text, actor), situation=situation))
 
 
 class Memory:
@@ -360,6 +361,15 @@ def _relationship(context, forbidden, view, partner, lang, opening):
             "Keep your own voice. Never recite memories or ratings.")
 
 
+def topic_turns(turns, topic):
+    """Keep the script and its timing intact while changing the director's subject."""
+    key = topic_key(topic)
+    for i in range(len(turns)-1, -1, -1):
+        if turns[i].situation and topic_key(turns[i].situation) != key:
+            return turns[i+1:]
+    return turns
+
+
 def recent_events(turns):
     """Rebuild from accepted turns so Undo also unwinds events."""
     events = []
@@ -594,11 +604,15 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
         raise ValueError("Choose a mood")
     topic = prompt_field(topic, "Situation", 160)
     memory = prompt_field(memory, "Memory", 240) if memory.strip() else ""
+    plan = template_for_topic(scene.template, topic, opt.lang)
+    if plan is not scene.template:
+        scene = replace(scene, template=plan)
+    current = topic_turns(turns, topic)
     # Keep literal examples for copy detection. Small models often recycle
     # their wording even when the subject of the scene is entirely different.
     identity = {k: card[k] for k in ("role", "bio", "voice", "trigger") if card.get(k)}
     if "bio" in identity:
-        identity["bio"] = _active_bio(identity["bio"], turns)
+        identity["bio"] = _active_bio(identity["bio"], current)
     subject = set(_words(topic + " " + scene.template[2 + scene.actors.index(actor)]))
     for key in ("belief", "likes", "music"):
         if card.get(key) and subject.intersection(_words(card[key])):
@@ -618,12 +632,21 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
     if partner:
         context["partner_role"] = profiles[partner]["role"]
     forbidden = [topic, memory, *scene.template[2:]]
-    system += _continuity(context, forbidden, turns, facts, opt.lang)
+    system += _continuity(context, forbidden, current, facts, opt.lang)
     system += _relationship(context, forbidden, relationship, partner, opt.lang, len(turns) < 2)
     forbidden.extend(card[k] for k in ("role", "bio", "voice", "belief", "likes", "trigger", "music") if card.get(k))
     for name in scene.actors:
         forbidden.extend(_examples(profiles[name]["example"]))
-    dialogue = _dialogue_context(turns)
+    dialogue = _dialogue_context(current)
+    if plan[0] == CUSTOM[opt.lang][0]:
+        if not dialogue:
+            system += (" Nævn selve emnet fra scene i første replik. Giv et konkret eksempel."
+                       if opt.lang == "da" else
+                       " Name the subject of scene in your first line. Give a concrete example.")
+        else:
+            system += (" Knyt hver ny udvikling direkte til emnet i scene. Behold din egen talestil."
+                       if opt.lang == "da" else
+                       " Tie each new development directly to the subject of scene. Keep your own speech style.")
     stalled = _refrain(dialogue) or (bool(dialogue) and _shared_loop(dialogue[-1].line, dialogue[-7:-1]))
     phase, event = scene.plan(turns, opt.lang, stalled)
     repeated = False
@@ -638,7 +661,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
             context["character"] = {k: identity[k] for k in ("role", "voice")}
         context.update(recent=[[t.speaker, spoken(t.line)] for t in recent], phase=phase, event=event)
         if phase == "ending":
-            if not stalled:
+            if dialogue and not stalled:
                 context["opening"] = dialogue[0].line
             else:
                 context.pop("opening", None)
@@ -672,7 +695,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
             if phase == "ending" and turn.line.rstrip('”"').endswith("?"):
                 raise ValueError("unfinished ending")
             return replace(turn, delivery=mood, phase=phase, pause_ms=550 if phase == "escalation" else 340,
-                           interrupt=phase == "interrupt", redirected=stalled,
+                           interrupt=phase == "interrupt", redirected=stalled, situation=topic,
                            story_event=event if phase in ("complication", "escalation", "interrupt") else "")
         except ValueError as exc:
             if attempt:

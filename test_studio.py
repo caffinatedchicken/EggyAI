@@ -63,6 +63,31 @@ class Window(unittest.TestCase):
             app.reset()
             self.assertFalse(app.facts)
 
+    def test_director_and_cast_window_agree_on_new_topic(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.activate(Scene(("World's Most Boring Man", "Tin Foil DJ"), TEMPLATES["en"][3]))
+        app.topic.set("the problem with microwaves")
+        self.assertEqual(app.show.get(), "Custom")
+        app.reset()
+        self.assertEqual(app.show.get(), "Dead air")
+        panel = app.casting()
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+        fields = [w for w in widgets(panel) if w.winfo_class() == "Entry"]
+        fields[1].delete(0, "end")
+        fields[1].insert(0, "Time the microwave.")
+        fields[0].delete(0, "end")
+        fields[0].insert(0, "the problem with microwaves")
+        self.assertFalse(any("sponsor" in w.get().lower() for w in fields))
+        next(w for w in widgets(panel) if w.winfo_class() == "Button"
+             and w.cget("text") == "Start scene").invoke()
+        self.assertEqual(app.scene.template[:3], ("Custom", "the problem with microwaves", "Time the microwave."))
+        self.assertFalse(self.errors)
+
     def test_interview(self):
         app = self.ui
         self.assertIn("Killing", app.page.get("1.0", "end"))

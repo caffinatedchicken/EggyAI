@@ -18,8 +18,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import audition
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
-from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
-from forge import DraftForEdit, direct, recent_events, spoken
+from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast, template_for_topic
+from forge import DraftForEdit, direct, recent_events, spoken, topic_turns
 from jobs import Jobs
 from relationships import LEVELS, TRAITS, MAX_EVENTS, EVENT_SIZE, Relationship, Relationships
 from providers import Llama, Options, Piper, clean
@@ -168,7 +168,7 @@ class Studio:
         self.rebuild_cards()
         label(root, color=DIM, textvariable=self.status, size=10,
               wraplength=830, justify="left").pack(fill="x", padx=20, pady=10)
-        self.topic.trace_add("write", self.invalidate)
+        self.topic.trace_add("write", self.topic_changed)
         self.load_scene()
         self.load_cards()
         self.tick()
@@ -271,20 +271,38 @@ class Studio:
         duration.set("45")
         duration.pack(side="left", padx=8)
         if self.scene:
-            template.set(self.scene.template[0])
-            for var, value in zip(fields, self.scene.template[1:]):
+            active = template_for_topic(self.scene.template, self.topic.get(), self.lang)
+            template.set(active[0])
+            for var, value in zip(fields, active[1:]):
                 var.set(value)
             fields[0].set(self.topic.get())
             limit.set(str(self.scene.limit))
             duration.set(str(self.scene.seconds))
-        warning = label(panel, "Starting replaces the current script and unsaved notes.", DIM, 9)
+        notice = "Starting replaces the current script and unsaved notes."
+        warning = label(panel, notice, DIM, 9)
         warning.pack(fill="x", pady=(2, 8))
+
+        def adapt_defaults(*args):
+            # Show the actual goals and beats before the user presses Start.
+            base = templates[template.current()]
+            defaults = template_for_topic(base, fields[0].get(), self.lang)
+            warning.configure(text=("Custom topic. Review the updated goals and events. " if defaults != base else "")
+                              + notice, fg=DIM, wraplength=560, justify="left")
+            for i, var in enumerate(fields[1:], 2):
+                if var.get() in (base[i], CUSTOM[self.lang][i]):
+                    var.set(defaults[i])
+        watcher = fields[0].trace_add("write", adapt_defaults)
+        panel.bind("<Destroy>", lambda event: fields[0].trace_remove("write", watcher)
+                   if event.widget is panel else None, add="+")
 
         def start(classic=False):
             try:
                 actors = tuple(box.get() for box in selectors if box.get() != solo)
-                plan = () if classic else (template.get(), *(clean(var.get()) for var in fields))
-                scene = None if classic else Scene(actors, plan, int(limit.get()), int(duration.get()))
+                scene = None
+                if not classic:
+                    active = template_for_topic(templates[template.current()], fields[0].get(), self.lang)
+                    plan = (active[0], *(clean(var.get()) for var in fields))
+                    scene = Scene(actors, plan, int(limit.get()), int(duration.get()))
             except ValueError as exc:
                 warning.configure(text=str(exc) + "  ·  Check all fields (1–160 characters).", fg=GOLD)
                 return
@@ -495,6 +513,12 @@ class Studio:
     def reset(self):
         self.load_scene()
 
+    def topic_changed(self, *args):
+        self.invalidate()
+        if self.scene:
+            active = template_for_topic(self.scene.template, self.topic.get(), self.lang)
+            self.show.set(active[0])
+
     def load_scene(self):
         self.facts = ""
         if self.scene:
@@ -536,7 +560,7 @@ class Studio:
         hint = ("Shared facts for this scene only (160 characters).\n"
                 "Keep while changing the situation. Clear to unpin.\n"
                 "Reset scene also clears these facts.")
-        events = recent_events(self.turns)
+        events = recent_events(topic_turns(self.turns, self.topic.get()) if self.scene else self.turns)
         if events:
             hint += "\n\nRecent director cues (Undo to rewind)\n"
             hint += "\n".join(textwrap.fill(e, 55) for e in events)
@@ -575,7 +599,8 @@ class Studio:
         try:
             if self.scene and self.scene.done(self.turns):
                 return
-            self.refresh(add_line(self.turns, self.input.get(), self.actors))
+            self.refresh(add_line(self.turns, self.input.get(), self.actors,
+                                  situation=self.topic.get()[:160] if self.scene else ""))
             self.input.set("")
             self.status.set("Line added. Review before rendering.")
         except ValueError:

@@ -6,7 +6,7 @@ import threading
 import unittest
 from unittest.mock import Mock
 
-from casting import Library, MOODS, Scene, TEMPLATES, random_cast
+from casting import CUSTOM, Library, MOODS, Scene, TEMPLATES, random_cast, template_for_topic
 from forge import CAST, DraftForEdit, Memory, Options, Turn, direct, recent_events, render, spoken
 from test_forge import voice
 
@@ -66,6 +66,64 @@ class Casting(unittest.TestCase):
             self.assertEqual(recent_events(turns[:2]), ())
             self.assertEqual(recent_events(turns + (Turn("Grog", "Oh.", story_event="Door opens."),)),
                              (template[5], "Door opens."))
+
+    def test_microwaves_replace_dead_air_across_entire_scene(self):
+        hosts = ("World's Most Boring Man", "Tin Foil DJ")
+        for lang, topic in (("en", "the problem with microwaves"), ("da", "problemet med mikrobølgeovne")):
+            scene = Scene(hosts, TEMPLATES[lang][3])
+            cards = self.library.cards(lang)
+            provider = Mock()
+            provider.generate.side_effect = [
+                "My microwave stops one second early.", "Who gets the stolen second?",
+                "I filed a request for a refund.", "Did you sign in invisible ink?",
+                "The receipt lists an extra minute.", "Someone is laundering time!",
+                "My soup is still cold.", "The turntable just reversed!",
+                "Our clock says yesterday.", "Quick, cancel the purchase."]
+            script = ()
+            for i in range(10):
+                turn = direct(scene, cards, script, topic, MOODS[lang][0], "", provider,
+                              Options(lang=lang), self.cancel)
+                script += (turn,)
+                system, raw, *_ = provider.generate.call_args.args
+                data = json.loads(raw)
+                self.assertEqual(data["scene"], topic)
+                self.assertEqual(data["objective"], CUSTOM[lang][2 + i % 2])
+                self.assertNotIn("sponsor", (system + raw).lower())
+                for cue in scene.template[2:]:
+                    self.assertNotIn(cue, raw)
+            self.assertEqual(script[-1].phase, "ending")
+            self.assertEqual(provider.generate.call_count, 10)
+            self.assertEqual(scene.template, TEMPLATES[lang][3])
+
+    def test_topic_change_keeps_edited_fields_and_original_is_reversible(self):
+        for lang, templates in TEMPLATES.items():
+            for original in templates:
+                edited = (*original[:2], "Keep the secret.", *original[3:-1], "Reveal the secret.")
+                active = template_for_topic(edited, "Radio waves", lang)
+                self.assertEqual(active[2], edited[2])
+                self.assertEqual(active[3:6], CUSTOM[lang][3:6])
+                self.assertEqual(active[-1], edited[-1])
+                self.assertEqual(template_for_topic(edited, original[1].upper(), lang), edited)
+                self.assertEqual(template_for_topic(active, "More waves", lang)[2:], active[2:])
+
+    def test_mid_scene_change_keeps_facts_timing_and_new_topic_only(self):
+        scene = Scene(("Brian", "Tin Foil DJ"), TEMPLATES["en"][3], 4)
+        old = scene.template[1]
+        script = (Turn("Brian", "Please mention the sponsor.", situation=old),
+                  Turn("Tin Foil DJ", "Her mother called.", situation=old, story_event=scene.template[5]),
+                  Turn("Brian", "The line is dead.", situation=old))
+        provider = Mock()
+        provider.generate.return_value = "Even the microwave wants a refund."
+        last = direct(scene, self.cards, script, "Microwaves", "Suspicious", "", provider,
+                      Options(lang="en"), self.cancel, facts="The studio is closing.")
+        data = json.loads(provider.generate.call_args.args[1])
+        self.assertEqual(last.phase, "ending")
+        self.assertEqual(last.speaker, "Tin Foil DJ")
+        self.assertEqual(data["facts"], "The studio is closing.")
+        self.assertEqual(data["recent"], [])
+        self.assertNotIn("earlier_events", data)
+        self.assertNotIn("opening", data)
+        self.assertEqual(recent_events(script), (scene.template[5],))
 
     def test_limits_and_cast(self):
         for lang in MOODS:
