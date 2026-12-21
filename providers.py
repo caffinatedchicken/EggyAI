@@ -54,9 +54,9 @@ def clean(text,limit=160):
     return " ".join(text.split())
 
 
-def local(path,ext):
+def local_path(path, *, new=False):
     p=Path(path)
-    if not p.is_absolute() or p.suffix.lower()!=ext or ".." in p.parts or str(p).startswith(("\\\\","//")):
+    if not p.is_absolute() or ".." in p.parts or str(p).startswith(("\\\\","//")):
         raise ValueError("Choose an absolute local file")
     if os.name=="nt":
         if not re.fullmatch("[a-zA-Z]:",p.drive) or ":" in str(p)[2:]:
@@ -64,9 +64,18 @@ def local(path,ext):
         device=c.create_unicode_buffer(1024)
         if not c.windll.kernel32.QueryDosDeviceW(p.drive,device,len(device)) or not device.value.startswith("\\Device\\HarddiskVolume"):
             raise ValueError("Choose a local disk")
-        for part in (*reversed(p.parents),p):
+        if p.is_reserved():
+            raise ValueError("Choose a regular file")
+        for part in reversed(p.parents if new else (p, *p.parents)):
             if part.lstat().st_file_attributes & 1024:
                 raise ValueError("No links or cloud placeholders")
+    return p
+
+
+def local(path,ext):
+    p=local_path(path)
+    if p.suffix.lower()!=ext:
+        raise ValueError("Choose an absolute local file")
     if not p.is_file():
         raise ValueError("Missing local file")
     return p

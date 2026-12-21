@@ -14,6 +14,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import audition
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
 from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
@@ -92,6 +93,8 @@ class Studio:
         self.language.pack(side="right")
         button(top, "Cast & scene", self.casting, MINT).pack(side="right", padx=(0, 10))
         button(top, "Local setup", self.setup).pack(side="right", padx=12)
+        self.lab_btn = button(top, "Voice A/B", self.audition)
+        self.lab_btn.pack(side="right")
         main = tk.Frame(root, bg=INK)
         main.pack(fill="both", expand=True, padx=20)
         right = self.right = tk.Frame(main, bg=INK)
@@ -395,6 +398,10 @@ class Studio:
                 self.voices[key].configure(text="Voice ✓", fg=MINT)
             self.status.set("Selected " + Path(path).name + " for this session.")
 
+    def audition(self):
+        if not self.pending and not self.listening:
+            return VoiceLab(self)
+
     def setup(self):
         self.invalidate()
         panel = tk.Toplevel(self.root, bg=PANEL, padx=18, pady=16)
@@ -524,6 +531,7 @@ class Studio:
 
     def buttons(self):
         ready = not self.pending and not self.listening
+        self.lab_btn.configure(state="normal" if ready else "disabled")
         count = len(self.turns)
         first = count - len(selection(self.turns, self.scope.get())) + 1
         self.range.configure(text=f"Lines {first}–{count} of {count}" if count else "No lines")
@@ -692,6 +700,165 @@ class Studio:
         self.stop()
         self.root.after_cancel(self.timer)
         self.root.destroy()
+
+
+class VoiceLab:
+    """Modal A/B bench. Never replace or approve a Character Forge scene."""
+    def __init__(self, studio):
+        self.studio, self.lang = studio, studio.lang
+        self.jobs, self.pending = Jobs(), None
+        self.takes = {}
+        self.paths = [studio.paths[name] for name in studio.actors]
+        if len(self.paths) == 1:
+            self.paths.append("")
+        win = self.win = tk.Toplevel(studio.root, bg=INK, padx=16, pady=12)
+        win.title("EggyAI   /   Voice A/B")
+        win.transient(studio.root)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.grab_set()
+        self.status = tk.StringVar(win, "Offline  ·  Nothing is uploaded. Never paste an API key here.")
+        label(win, "BAWK FM    /    VOICE TEST     ·     " + self.lang.upper(), MINT, 10, True).pack(fill="x")
+        label(win, "The Leg Day Incident", TEXT, 18, True).pack(fill="x", pady=(1, 8))
+        page = tk.Frame(win, bg=PANEL, padx=12, pady=8)
+        page.pack(fill="x")
+        for i, turn in enumerate(audition.scene(self.lang)):
+            label(page, turn.speaker, (GOLD, MINT)[i % 2], 10, True, width=12).grid(row=i, column=0)
+            label(page, turn.line, TEXT, 11).grid(row=i, column=1, sticky="w")
+        label(win, "A    /    Piper     ·     One or two voices with the same sample rate", GOLD, 10, True).pack(
+            fill="x", pady=(10, 4))
+        self.files = []
+        for i, role in enumerate(audition.ROLES):
+            row = tk.Frame(win, bg=INK)
+            row.pack(fill="x", pady=2)
+            button(row, role + "…", lambda n=i: self.choose(n)).pack(side="left")
+            value = label(row, Path(self.paths[i]).name or "Shared if empty", DIM, width=38)
+            value.pack(side="left", padx=8)
+            self.files.append(value)
+        row = tk.Frame(win, bg=INK)
+        row.pack(fill="x", pady=4)
+        button(row, "Approve + render A", self.speak, GOLD).pack(side="left")
+        self.save_btn = button(row, "Save A…", self.save)
+        self.save_btn.pack(side="left", padx=6)
+        label(win, "B    /    External WAV     ·     Optional Gemini developer comparison", MINT, 10, True).pack(
+            fill="x", pady=(8, 2))
+        label(win, "Speaker 1 = Grog (Algenib)     ·     Speaker 2 = Evil Grog (Algieba)", TEXT).pack(fill="x")
+        label(win, audition.DIRECTION, DIM, 9, wraplength=540, justify="left").pack(fill="x", pady=4)
+        row = tk.Frame(win, bg=INK)
+        row.pack(fill="x", pady=(1, 10))
+        button(row, "Copy script", lambda: self.copy(audition.script(self.lang))).pack(side="left")
+        button(row, "Copy style", lambda: self.copy(audition.DIRECTION)).pack(side="left", padx=6)
+        button(row, "Load B WAV…", self.load, MINT).pack(side="left")
+        self.info = label(win, color=DIM, size=9)
+        self.info.pack(fill="x")
+        row = tk.Frame(win, bg=INK)
+        row.pack(fill="x", pady=6)
+        self.listen = {}
+        for take, title, tint in (("A", "A   Piper", GOLD), ("B", "B   WAV", MINT)):
+            btn = button(row, title, lambda k=take: self.play(k), tint)
+            btn.pack(side="left", padx=(0, 6))
+            self.listen[take] = btn
+        button(row, "Stop", self.stop).pack(side="left")
+        button(row, "Close", self.close).pack(side="right")
+        label(win, textvariable=self.status, color=DIM, size=9, wraplength=550, justify="left").pack(fill="x")
+        self.update()
+        self.tick()
+
+    def update(self):
+        for take, btn in self.listen.items():
+            btn.configure(state="normal" if take in self.takes else "disabled")
+        self.save_btn.configure(state=self.listen["A"]["state"])
+        parts = []
+        for key in ("A", "B"):
+            if key in self.takes:
+                with wave.open(io.BytesIO(self.takes[key])) as w:
+                    parts.append(f"{key}    {w.getnframes()/w.getframerate():.1f} s   /   {w.getframerate()} Hz")
+            else:
+                parts.append(key + "    No take")
+        self.info.configure(text="          ".join(parts))
+
+    def copy(self, text):
+        try:
+            self.win.clipboard_clear()
+            self.win.clipboard_append(text)
+            self.status.set("Copied to clipboard. Paste manually only if you approve sharing it.")
+        except tk.TclError:
+            self.status.set("Clipboard busy. Try again.")
+
+    def choose(self, i):
+        if self.pending:
+            return
+        path = filedialog.askopenfilename(parent=self.win, filetypes=[("Local Piper voice", "*.onnx")])
+        if path:
+            self.stop()
+            self.paths[i] = path
+            self.files[i].configure(text=Path(path).name)
+            self.takes.pop("A", None)
+            self.update()
+            self.status.set("Voice changed. Review the lines and render A again.")
+
+    def begin(self, take, work):
+        self.stop()
+        self.pending = take
+        self.takes.pop(take, None)
+        self.update()
+        self.status.set("Rendering six lines locally…" if take == "A" else "Checking reference WAV…")
+        self.jobs.submit(work)
+
+    def speak(self):
+        if not self.pending:
+            paths = tuple(self.paths)
+            self.begin("A", lambda cancel: audition.piper_take(self.lang, paths, cancel))
+
+    def load(self):
+        if self.pending:
+            return
+        path = filedialog.askopenfilename(parent=self.win, filetypes=[("Local PCM WAV", "*.wav")])
+        if path:
+            self.begin("B", lambda cancel: audition.reference(path))
+
+    def tick(self):
+        result = self.jobs.poll()
+        if result:
+            take, self.pending = self.pending, None
+            value, elapsed = result
+            if value is None:
+                self.status.set(elapsed)
+            else:
+                self.takes[take] = value
+                self.status.set(f"{take} ready. Click A or B to listen from the start.")
+            self.update()
+        self.timer = self.win.after(90, self.tick)
+
+    def play(self, take):
+        self.studio.stop_sound()
+        if os.name == "nt" and self.studio.start_sound(self.takes[take]):
+            self.status.set(f"Selected {take}  ·  Windows default output")
+        else:
+            self.status.set("Windows playback unavailable.")
+
+    def save(self):
+        path = filedialog.asksaveasfilename(parent=self.win, defaultextension=".wav",
+                    initialfile=f"BAWK-Leg-Day-{self.lang}-Piper.wav",
+                    filetypes=[("New WAV file", "*.wav")], confirmoverwrite=False)
+        if path:
+            try:
+                audition.save_take(path, self.takes["A"])
+                self.status.set("Saved local Piper WAV.")
+            except FileExistsError:
+                self.status.set("File already exists. Choose a new name.")
+            except (ValueError, OSError):
+                self.status.set("Cannot save. Choose a new .wav on a writable local drive.")
+
+    def stop(self):
+        self.jobs.cancel()
+        self.pending = None
+        self.studio.stop_sound()
+        self.status.set("Stopped.")
+
+    def close(self):
+        self.stop()
+        self.win.after_cancel(self.timer)
+        self.win.destroy()
 
 
 if __name__ == "__main__":

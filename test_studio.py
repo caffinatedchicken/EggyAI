@@ -310,6 +310,52 @@ class Window(unittest.TestCase):
         app.add_btn.invoke()
         self.assertEqual(app.turns[-1].line, "Trog made two plates.")
 
+    def test_voice_lab_isolated_and_manual(self):
+        app = self.ui
+        app.paths["Grog"] = "previous"
+        app.notes["Grog"].set("Private note")
+        previous = (app.turns, dict(app.paths), app.approved, app.clip)
+        lab = app.audition()
+        self.addCleanup(lab.close)
+        self.root.update()
+
+        def finish():
+            deadline = time.monotonic() + 5
+            while lab.pending and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(.025)
+            self.assertFalse(lab.pending)
+            self.assertFalse(self.errors)
+
+        wav = Path(self.temp.name) / "reference.wav"
+        wav.write_bytes(voice(24000))
+        with patch("studio.Piper.render", return_value=voice()) as synth, \
+                patch.object(app, "start_sound", return_value=True) as play:
+            with patch("studio.filedialog.askopenfilename", return_value=str(wav)):
+                lab.load()
+                finish()
+            synth.assert_not_called()
+            self.assertEqual(list(lab.takes), ["B"])
+            lab.speak()
+            finish()
+            self.assertEqual(synth.call_count, 6)
+            play.assert_not_called()
+            if os.name == "nt":
+                for key in ("B", "A", "B"):
+                    lab.listen[key].invoke()
+                    play.assert_called_with(lab.takes[key])
+            with patch("studio.filedialog.asksaveasfilename", return_value=str(wav)):
+                lab.save_btn.invoke()
+                self.assertIn("already exists", lab.status.get())
+                self.assertEqual(wav.read_bytes(), voice(24000))
+            with patch("studio.filedialog.askopenfilename", return_value="new"):
+                lab.choose(0)
+            self.assertNotIn("A", lab.takes)
+            self.assertIn("B", lab.takes)
+        self.assertEqual(previous, (app.turns, app.paths, app.approved, app.clip))
+        self.assertEqual(app.notes["Grog"].get(), "Private note")
+        self.assertFalse(self.errors)
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):

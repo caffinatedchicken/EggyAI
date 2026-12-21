@@ -19,6 +19,15 @@ py -3.12 -m venv .venv
 
 For text alone you can also start the script directly with `py -3.12 studio.py`. The interface uses English labels. Scenes, character cards, notes and model prompts support Danish and English.
 
+## Voice A/B · The Leg Day Incident
+
+Select **English** or **Dansk** in the main window before starting a scene. **Voice A/B** opens a separate six-line Grog and Evil Grog test. It leaves the current script and notes alone. Either side works independently. There is no API client in EggyAI, no key entry and no automatic upload.
+
+1. **A** uses your current local Piper selections as starting points. Choose one matching ONNX voice for both roles or two at the same sample rate. Review the script, press **Approve + render A**, then **A Piper**. **Save A…** creates a new local WAV without overwriting existing files.
+2. **B** accepts a local 16-bit mono or stereo PCM WAV up to 60 seconds and 12 MiB. For an optional developer comparison, check [Google's terms](https://ai.google.dev/gemini-api/terms) and the project tier in [AI Studio](https://aistudio.google.com/generate-speech). Use only an eligible free project for this test. Stop if payment or an upgrade is required. The browser has its own network policy. EggyAI cannot check billing, quotas or browser routing.
+3. If you choose to share the fictional sample with Google, select two speakers. Try Algenib for Speaker 1 and Algieba for Speaker 2. Use **Copy script** for the labelled dialogue and **Copy style** separately for voice direction. These buttons only copy the fixed example to your clipboard. Review and generate in the browser, then download the WAV to a local disk.
+4. Choose **Load B WAV…** and alternate **A Piper** and **B WAV**. Each starts at the beginning. Listen for the silence after the confession and the change in Evil Grog's voice on the final line. Both use 65% gain, not loudness matching. The imported file is left intact. Closing the window discards both in-memory previews.
+
 ## Cast a scene
 
 1. Choose English or Danish first. Open **Cast & scene**. Pick two different hosts, or set Host 2 to **Solo**. **Random cast** keeps the current cast size. **Roll cast + scene** also picks a scenario.
