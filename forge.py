@@ -325,7 +325,22 @@ def _scene_events(turns, topic, lang):
     return (), None
 
 
-def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, cancel):
+def _relationship(context, forbidden, view, partner, lang, opening):
+    """Prime the first exchange with past events. Keep attitudes for later turns."""
+    if not partner or view is None or view.paused:
+        return ""
+    data = view.context(partner, lang, opening)
+    forbidden.extend(view.events)
+    if not data:
+        return ""
+    context["relationship"] = data
+    return (" Brug forholdet som undertekst. Fortiden er minder, ikke nye hændelser. "
+            "Behold din egen stemme. Læs aldrig minder eller niveauer op." if lang == "da" else
+            " Let the relationship color your tone. Past events are memories, not new events. "
+            "Keep your own voice. Never recite memories or ratings.")
+
+
+def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, cancel, *, relationship=None):
     speaker = next_actor(turns)
     brother = TWINS[1 - len(turns) % 2]
     if mood not in MOODS[opt.lang]:
@@ -365,6 +380,8 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
         context["recent"] = context["recent"][-1:]
         profile = ""
     forbidden = [topic, memory, *traits, direction]
+    system += _relationship(context, forbidden, relationship, brother, opt.lang,
+                            not stuck and (len(turns) < 2 or offset in (0, 1)))
     for actor in TWINS:
         example = CAST[actor][opt.lang]["example"]
         forbidden.append(example)
@@ -481,7 +498,7 @@ def _dialogue_context(turns):
     return turns
 
 
-def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
+def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, relationship=None):
     """The host chooses words only. The director owns roles, timing and scene state."""
     actor = next_actor(turns, scene.actors)
     partner = None
@@ -514,6 +531,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
     if partner:
         context["partner_role"] = profiles[partner]["role"]
     forbidden = [topic, memory, *scene.template[2:]]
+    system += _relationship(context, forbidden, relationship, partner, opt.lang, len(turns) < 2)
     forbidden.extend(card[k] for k in ("role", "bio", "voice", "belief", "likes", "trigger", "music") if card.get(k))
     for name in scene.actors:
         forbidden.extend(_examples(profiles[name]["example"]))

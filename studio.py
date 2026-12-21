@@ -20,6 +20,7 @@ from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_l
 from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
 from forge import DraftForEdit, direct, spoken
 from jobs import Jobs
+from relationships import LEVELS, TRAITS, MAX_EVENTS, EVENT_SIZE, Relationship, Relationships
 from providers import Llama, Options, Piper, clean
 
 INK, PANEL, FIELD = "#14131c", "#201e2b", "#302d40"
@@ -69,6 +70,8 @@ class Studio:
         self.memory = memory or Memory(Path(os.environ.get("LOCALAPPDATA", Path.home())) /
                                        "EggyAI" / "notes.sqlite")
         self.library = Library(self.memory.path.with_name("characters.sqlite"), CAST)
+        self.relationships = Relationships(self.memory.path.with_name("relationships.sqlite"))
+        self.pair = {}
         self.scene = None
         self.actors = TWINS
         self.continuous = False
@@ -101,7 +104,12 @@ class Studio:
         right.pack(side="right", fill="y", padx=(14, 0))
         left = tk.Frame(main, bg=PANEL, padx=16, pady=12)
         left.pack(fill="both", expand=True)
-        label(left, "BAWK FM    /    STUDIO 01", GOLD, 9, True).pack(fill="x")
+        masthead = tk.Frame(left, bg=PANEL)
+        masthead.pack(fill="x")
+        label(masthead, "BAWK FM    /    STUDIO 01", GOLD, 9, True).pack(side="left")
+        self.pair_btn = button(masthead, "Relationships…", self.edit_pair)
+        self.pair_btn.configure(pady=3)
+        self.pair_btn.pack(side="right")
         self.heading = label(left, "The Meathead Hour", TEXT, 20, True)
         self.heading.pack(fill="x", pady=(1, 8))
         bar = tk.Frame(left, bg=PANEL)
@@ -378,6 +386,7 @@ class Studio:
             self.status.set("Could not save. Check local storage and use plain text up to 240 characters.")
 
     def load_cards(self):
+        self.load_pair()
         for i, name in enumerate(self.actors):
             self.cards[name].configure(text=self.profiles[name]["belief"])
             self.moods[name].configure(values=MOODS[self.lang])
@@ -387,6 +396,24 @@ class Studio:
             except (sqlite3.Error, OSError, ValueError):
                 self.notes[name].set("")
                 self.status.set("Local notes unavailable. You can still play a scene.")
+
+    def load_pair(self):
+        self.pair = {}
+        if len(self.actors) == 2:
+            try:
+                self.pair = self.relationships.read(self.lang, self.actors)
+            except (sqlite3.Error, OSError, ValueError, TypeError, RecursionError):
+                self.status.set("Relationship storage unavailable. Scene continues without pair memory.")
+        active = any(not r.empty and not r.paused for r in self.pair.values())
+        self.pair_btn.configure(text="Relationships ✓" if active else "Relationships…",
+                                fg=MINT if active else TEXT)
+
+    def edit_pair(self):
+        if len(self.actors) != 2 or self.pending or self.listening:
+            return
+        self.load_pair()
+        if self.pair:
+            return PairEditor(self)
 
     def pick(self, key, ext, parent=None):
         path = filedialog.askopenfilename(parent=parent or self.root, title="Trusted local files only",
@@ -532,6 +559,7 @@ class Studio:
     def buttons(self):
         ready = not self.pending and not self.listening
         self.lab_btn.configure(state="normal" if ready else "disabled")
+        self.pair_btn.configure(state="normal" if ready and len(self.actors) == 2 else "disabled")
         count = len(self.turns)
         first = count - len(selection(self.turns, self.scope.get())) + 1
         self.range.configure(text=f"Lines {first}–{count} of {count}" if count else "No lines")
@@ -563,11 +591,14 @@ class Studio:
         self.pending = "text"
         self.status.set(f"{actor} is improvising locally…")
         self.continuous = continuous
+        view = self.pair.get(actor)
         if self.scene:
             scene, profiles = self.scene, self.profiles
-            self.jobs.submit(lambda cancel: direct(scene, profiles, script, topic, mood, note, model, options, cancel))
+            self.jobs.submit(lambda cancel: direct(scene, profiles, script, topic, mood, note, model, options,
+                                                   cancel, relationship=view))
         else:
-            self.jobs.submit(lambda cancel: improvise(script, topic, mood, note, model, options, cancel))
+            self.jobs.submit(lambda cancel: improvise(script, topic, mood, note, model, options,
+                                                      cancel, relationship=view))
         self.buttons()
 
     def speak(self):
@@ -700,6 +731,86 @@ class Studio:
         self.stop()
         self.root.after_cancel(self.timer)
         self.root.destroy()
+
+
+class PairEditor:
+    """Edit two independent perspectives together. Nothing persists until Save."""
+    def __init__(self, studio):
+        self.studio = studio
+        self.fields = {}
+        win = self.win = tk.Toplevel(studio.root, bg=INK, padx=16, pady=14)
+        win.title("EggyAI   /   Relationship memory")
+        win.transient(studio.root)
+        win.grab_set()
+        label(win, "RELATIONSHIPS    /    " + studio.language.get(), MINT, 11, True).pack(fill="x")
+        label(win, "Each host remembers their own side of the story. Only Save pair changes local memory.",
+              DIM).pack(fill="x", pady=(3, 10))
+        sides = tk.Frame(win, bg=INK)
+        sides.pack(fill="x")
+        sides.columnconfigure((0, 1), weight=1, uniform="hosts")
+        for i, actor in enumerate(studio.actors):
+            partner = studio.actors[1 - i]
+            view = studio.pair[actor]
+            side = tk.Frame(sides, bg=PANEL, padx=14, pady=12)
+            side.grid(row=0, column=i, padx=(0, 6) if not i else (6, 0), sticky="nsew")
+            label(side, actor, (GOLD, MINT)[i], 12, True, wraplength=310).pack(fill="x")
+            label(side, "toward " + partner, DIM, wraplength=310).pack(fill="x", pady=(0, 7))
+            ratings = []
+            for title, level in zip(TRAITS, view.levels):
+                row = tk.Frame(side, bg=PANEL)
+                row.pack(fill="x", pady=2)
+                label(row, title).pack(side="left")
+                box = combo(row, LEVELS, lambda e: None, 14)
+                box.current(level)
+                box.pack(side="right")
+                ratings.append(box)
+            label(side, f"Past events   ·   {EVENT_SIZE} characters each", DIM, 9).pack(fill="x", pady=(10, 4))
+            events = []
+            for index in range(MAX_EVENTS):
+                var = tk.StringVar(side, view.events[index] if index < len(view.events) else "")
+                entry(side, var).pack(fill="x", ipady=3, pady=3)
+                events.append(var)
+            controls = tk.Frame(side, bg=PANEL)
+            controls.pack(fill="x", pady=(8, 0))
+            paused = tk.BooleanVar(side, view.paused)
+            tk.Checkbutton(controls, text="Pause recall", variable=paused, bg=PANEL, fg=TEXT,
+                           activebackground=PANEL, activeforeground=MINT, selectcolor=INK,
+                           font=(FONT, 10)).pack(side="left")
+            button(controls, "Reset side", lambda name=actor: self.reset(name)).pack(side="right")
+            self.fields[actor] = ratings, events, paused
+        self.hint = label(win, "Events guide the opening exchange. Attitudes stay active throughout the scene.",
+                          DIM, 9, wraplength=620, justify="left")
+        self.hint.pack(fill="x", pady=10)
+        button(win, "Save pair", self.save, MINT).pack(side="right")
+        button(win, "Cancel", win.destroy).pack(side="right", padx=8)
+
+    def reset(self, actor):
+        ratings, events, paused = self.fields[actor]
+        for box in ratings:
+            box.current(0)
+        for var in events:
+            var.set("")
+        paused.set(False)
+        self.hint.configure(text=f"{actor} · Save pair to forget this side. Cancel to keep it.", fg=GOLD)
+
+    def save(self):
+        app = self.studio
+        try:
+            pair = {}
+            for actor, (ratings, events, paused) in self.fields.items():
+                pair[actor] = Relationship(tuple(box.current() for box in ratings),
+                                           tuple(v.get().strip() for v in events if v.get().strip()),
+                                           paused.get())
+            app.relationships.save(app.lang, app.actors, pair)
+        except ValueError as exc:
+            self.hint.configure(text=f"{actor} · {exc}", fg=GOLD)
+            return
+        except (OSError, sqlite3.Error):
+            self.hint.configure(text="Could not save this pair. Check local storage.", fg=GOLD)
+            return
+        app.status.set("Pair saved locally. Reset the scene to replay the opening with these memories.")
+        app.load_pair()
+        self.win.destroy()
 
 
 class VoiceLab:

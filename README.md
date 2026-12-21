@@ -43,7 +43,17 @@ The studio recognises common English and Danish cues such as “Dave pauses” a
 
 Trog uses short, simple speech and refers to himself in the third person. In both studio modes the model gets one retry for a Trog line over eight words or containing a recognised first-person singular pronoun. A second mismatch pauses for editing. This applies only to AI drafts for the original Trog. Misunderstanding jargon and keeping his own speaking style rely on the model following the card.
 
-This preview has five editable scenario templates. Template edits and scripts last until reset or exit. Scheduling, relationship history, news, MANTRA control and larger casts are outside this prototype.
+This preview has five editable scenario templates. Template edits and scripts last until reset or exit. Scheduling, news, MANTRA control and larger casts are outside this prototype.
+
+## Relationships
+
+Start a two-host scene or open Classic twins, then click **Relationships** above the scene title. Each column describes how one host feels about the other. The same pair can host a different programme or swap seats and keep both perspectives. Solo scenes have no relationship context.
+
+1. Try **Trog** and **Stoner Dave** in English. Give Trog high irritation and low trust toward Dave. Enter “Dave ate the chicken Trog saved for lunch.” Give Dave high friendship toward Trog and enter “Trog always shares his lunch.” Leave any rating unspecified to omit it.
+2. Click **Save pair**. Start **Dead air** with the same pair and try **Draft to end**. Each host gets only their own perspective. Memories guide the opening exchange, including the first AI exchange after an intact Classic opening. Ratings continue to guide later turns. The model may ignore a cue. No extra inference runs.
+3. Edit or clear any of the three 120-character event fields on each side. **Pause recall** keeps a perspective on disk and leaves it out of new prompts. **Reset side** clears one column. Click **Save pair** to apply changes or **Cancel** to discard them. Existing dialogue stays intact. Reset the scene to try the opening again.
+
+Saving is explicit. No generated line or transcript is automatically saved as relationship history. The data is plain text in `%LOCALAPPDATA%\EggyAI\relationships.sqlite`, separate from character cards and personal notes, keyed by language and both character names. An empty pair creates no database. Keep secrets out of the editor.
 
 ## Classic twins
 

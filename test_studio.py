@@ -310,6 +310,62 @@ class Window(unittest.TestCase):
         app.add_btn.invoke()
         self.assertEqual(app.turns[-1].line, "Trog made two plates.")
 
+    def test_pair_editor_directions_cancel_recall_and_solo(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        cast = ("Trog", "Stoner Dave")
+        app.activate(Scene(cast, TEMPLATES["en"][0]))
+        editor = app.edit_pair()
+        self.root.update()
+        ratings, events, _ = editor.fields["Trog"]
+        ratings[1].current(3)
+        events[0].set("Dave ate the chicken.")
+        editor.fields[cast[1]][1][0].set("Trog loves sharing.")
+        events[1].set("x" * 121)
+        editor.save()
+        self.assertIn("120", editor.hint["text"])
+        self.assertFalse(app.relationships.path.exists())
+        events[1].set("")
+        editor.save()
+        self.assertFalse(editor.win.winfo_exists())
+        app.activate(Scene(cast[::-1], TEMPLATES["en"][3]))
+        editor = app.edit_pair()
+        self.assertEqual(editor.fields["Trog"][0][1].current(), 3)
+        editor.reset("Trog")
+        editor.win.destroy()
+        app.paths.update(exe="fixture", model="fixture")
+        with patch("studio.Llama.generate", side_effect=["Dude, turn on the light.", "Trog lost switch."]) as model:
+            for name in cast[::-1]:
+                app.write_btn.invoke()
+                self.wait()
+                prompt = model.call_args.args[1]
+                self.assertIn(app.pair[name].events[0], prompt)
+                self.assertNotIn(app.pair[next(n for n in cast if n != name)].events[0], prompt)
+        before = app.turns
+        editor = app.edit_pair()
+        editor.reset("Trog")
+        editor.fields[cast[1]][2].set(True)
+        editor.save()
+        self.assertTrue(app.pair["Trog"].empty)
+        self.assertTrue(app.pair[cast[1]].paused)
+        self.assertEqual(before, app.turns)
+        app.activate(Scene(("Trog",), TEMPLATES["en"][0]))
+        self.assertEqual(app.pair, {})
+        self.assertEqual(str(app.pair_btn["state"]), "disabled")
+        self.assertFalse(self.errors)
+
+    def test_unavailable_pair_storage_keeps_editor_usable(self):
+        app = self.ui
+        app.relationships.path.write_bytes(b"damaged")
+        app.activate(None)
+        self.assertEqual(app.pair, {})
+        self.assertIn("unavailable", app.status.get())
+        self.assertIsNone(app.edit_pair())
+        app.input.set("Grog har kaffe.")
+        app.add()
+        self.assertEqual(app.turns[-1].line, "Grog har kaffe.")
+
     def test_voice_lab_isolated_and_manual(self):
         app = self.ui
         app.paths["Grog"] = "previous"
