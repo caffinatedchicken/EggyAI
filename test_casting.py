@@ -73,7 +73,8 @@ class Casting(unittest.TestCase):
             system, raw = call.args[:2]
             data = json.loads(raw)
             self.assertNotIn("brother", system)
-            self.assertEqual(data["character"]["example"], self.cards[turns[i].speaker]["example"])
+            self.assertEqual(data["character"]["voice"], self.cards[turns[i].speaker]["voice"])
+            self.assertNotIn(self.cards[turns[i].speaker]["example"], raw)
             self.assertEqual(data["objective"], self.scene.template[2 + i % 2])
             self.assertEqual(data["audience"], self.scene.actors[1-i%2])
             self.assertEqual(bool(data["note"]), i % 2 == 0)
@@ -152,6 +153,43 @@ class Casting(unittest.TestCase):
                               reply, Options(lang="en"), self.cancel)
                 self.assertEqual((turn.speaker, turn.line), ("Trog", "Who ate my chicken?"))
                 reply.generate.assert_called_once()
+
+    def test_director_cuts_refrain_and_leaves_script_intact(self):
+        scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45)
+        turns = (Turn("Stoner Dave", "Dude, does the gravy queue know when we leave?"),
+                 Turn("Trog", "Did the gravy queue actually know when we left?"),
+                 Turn("Stoner Dave", "Did the gravy queue really queue up just for us?"),
+                 Turn("Trog", "Sir, the gravy queue is a technical issue, not a personnel matter.",
+                      phase="complication"))
+        provider = Mock()
+        provider.generate.side_effect = ["Twelve more birds? I only ordered one.",
+                                         "Sign here for the other eleven."]
+        for i in range(2):
+            line = direct(scene, self.cards, turns, scene.template[1], "Deadpan", "",
+                          provider, Options(lang="en"), self.cancel)
+            data = json.loads(provider.generate.call_args.args[1])
+            self.assertNotIn("queue", str(data))
+            self.assertEqual(len(data["recent"]), i)
+            if not i:
+                self.assertEqual(line.phase, "escalation")
+                self.assertEqual(data["event"], scene.template[5])
+            turns += (line,)
+        self.assertIn("gravy queue", turns[0].line)
+        self.assertIn("queue", self.cards["Stoner Dave"]["belief"])
+        self.assertEqual(len(turns), 6)
+
+    def test_two_echoes_offer_an_editable_director_line_only(self):
+        for lang in ("en", "da"):
+            scene = Scene(("Stoner Dave", "Trog"), TEMPLATES[lang][0], 10, 45)
+            provider = Mock()
+            provider.generate.return_value = scene.template[1]
+            result = direct(scene, self.library.cards(lang), (), scene.template[1],
+                            MOODS[lang][0], "", provider, Options(lang=lang), self.cancel)
+            self.assertIsInstance(result, DraftForEdit)
+            self.assertTrue(result.director)
+            self.assertIn("wishbone" if lang == "en" else "ønskeben", result.text)
+            self.assertEqual(provider.generate.call_count, 2)
+            self.assertNotIn(result.text, scene.suggestions(lang, "Custom scene", "reply"))
 
     def test_missing_stop_keeps_other_guards(self):
         scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["da"][0])

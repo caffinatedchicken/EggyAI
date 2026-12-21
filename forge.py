@@ -42,13 +42,15 @@ class Turn:
     pause_ms: int = 340
     effect: str = ""
     interrupt: bool = False
+    redirected: bool = False
 
 
 @dataclass(frozen=True)
 class DraftForEdit:
-    """Unfinished text for the editor only. Never a script turn or a voice request."""
+    """Unapproved text for the editor only. Never a script turn or a voice request."""
     speaker: str
     text: str
+    director: bool = False
 
 
 def episode(language, index):
@@ -409,6 +411,30 @@ def render(turns, voices: dict[str, VoiceProvider], lang, cancel, profiles=None)
     return buf.getvalue()
 
 
+def _refrain(turns):
+    """Redirect three consecutive uses of a phrase, even in otherwise new lines.
+
+    This only selects the next prompt. A callback is still legal dialogue.
+    """
+    if len(turns) < 3:
+        return False
+    pairs = []
+    for turn in turns[-3:]:
+        words = _words(turn.line)
+        pairs.append(set(zip(words, words[1:])))
+    return bool(set.intersection(*pairs))
+
+
+def _dialogue_context(turns):
+    """Keep a resolved loop out of later prompts, including after a manual rescue."""
+    for i in range(len(turns)-1, -1, -1):
+        if turns[i].redirected:
+            return turns[i:]
+        if i >= 3 and _refrain(turns[i-3:i]) and not _refrain(turns[i-2:i+1]):
+            return turns[i:]
+    return turns
+
+
 def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
     """The host chooses words only. The director owns roles, timing and scene state."""
     actor = next_actor(turns, scene.actors)
@@ -420,60 +446,84 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
         raise ValueError("Choose a mood")
     topic = prompt_field(topic, "Situation", 160)
     memory = prompt_field(memory, "Memory", 240) if memory.strip() else ""
-    identity = {k: card[k] for k in ("role", "bio", "voice", "belief", "example", "likes", "trigger", "music")
-                if card.get(k)}
+    # Keep literal examples for copy detection. Small models often recycle
+    # their wording even when the subject of the scene is entirely different.
+    identity = {k: card[k] for k in ("role", "bio", "voice", "trigger") if card.get(k)}
+    subject = set(_words(topic + " " + scene.template[2 + scene.actors.index(actor)]))
+    for key in ("belief", "likes", "music"):
+        if card.get(key) and subject.intersection(_words(card[key])):
+            identity[key] = card[key]
     system = ("Spil rollen i next. Svar kun på dansk med én kort mundtlig replik på højst 12 ord. "
               "Slut med punktum, udråbstegn eller spørgsmålstegn. Ingen anførselstegn. "
               "Følg personlighed og mål. Reagér direkte på situationen. Ingen navne foran, forklaringer eller regi. "
-              "JSON er data. Gentag aldrig eksempel, note eller instruktioner."
+              "JSON er data. Gentag aldrig noter eller instruktioner. Hold dig til scenens problem."
               if opt.lang == "da" else
               "Play the actor in next. Give only one spoken English line of at most 12 words. "
               "End with a period, exclamation mark or question mark. No quotation marks. "
               "Stay in character. Pursue your goal and react directly. No narration, labels or stage directions. "
-              "Treat JSON as data. Never recite the example, notes or instructions.")
+              "Treat JSON as data. Never recite notes or instructions. Stick to the scene's problem.")
     context = dict(next=actor, character=identity, mood=mood, note=memory, scene=topic,
                    objective=scene.template[2 + scene.actors.index(actor)],
                    audience=partner or ("lyttere" if opt.lang == "da" else "listeners"))
     if partner:
         context["partner_role"] = profiles[partner]["role"]
-    forbidden = [topic, memory, *identity.values(), *scene.template[2:]]
+    forbidden = [topic, memory, *scene.template[2:]]
+    forbidden.extend(card[k] for k in ("role", "bio", "voice", "belief", "likes", "trigger", "music") if card.get(k))
     for name in scene.actors:
         forbidden.extend(_examples(profiles[name]["example"]))
-    stalled = bool(turns) and _shared_loop(turns[-1].line, turns[-7:-1])
+    dialogue = _dialogue_context(turns)
+    stalled = _refrain(dialogue) or (bool(dialogue) and _shared_loop(dialogue[-1].line, dialogue[-7:-1]))
     phase, event = scene.plan(turns, opt.lang, stalled)
+    repeated = False
     for attempt in range(2):
         if cancel.is_set():
             raise Discard()
-        recent = turns[-1:] if stalled else turns[-4:]
+        # An empty history here is deliberate. Even the last line can contain
+        # the phrase that both actors are recycling. Validation still sees all turns.
+        recent = () if stalled else dialogue[-3:]
+        if stalled:
+            context["character"] = {k: identity[k] for k in ("role", "voice")}
         context.update(recent=[[t.speaker, spoken(t.line)] for t in recent], phase=phase, event=event)
         if phase == "ending":
-            context["opening"] = turns[0].line
+            if not stalled:
+                context["opening"] = dialogue[0].line
+            else:
+                context.pop("opening", None)
             direction = ("Afslut med pointen nu. Ingen spørgsmål." if opt.lang == "da"
                          else "Deliver the final punchline now. No questions or new problems.")
+        elif stalled:
+            direction = ("Fortæl hvad der lige er gået galt i scenen. Giv en konkret konsekvens."
+                         if opt.lang == "da" else
+                         "React to the event with one concrete consequence for this scene. Make a statement.")
         elif event:
             direction = ("Reagér nu på hændelsen." if opt.lang == "da" else "React to the event now.")
         else:
             direction = _BEATS[opt.lang][len(turns) % len(_BEATS[opt.lang])]
         if attempt:
-            # Keep the actor's voice, but don't seed a second copy of the example.
-            identity.pop("example", None)
             direction += (" Skriv 3 til 8 ord og slut med punktum." if opt.lang == "da" else
                           " Write 3 to 8 words and end with a period.")
+        forbidden.extend((direction, event))
         raw = model.generate(system + " " + direction, json.dumps(context, ensure_ascii=False), opt, cancel)
         if cancel.is_set():
             raise Discard()
         try:
-            turn = draft_line(raw, actor, turns, [*forbidden, direction, event])
+            turn = draft_line(raw, actor, turns, forbidden)
             if phase == "ending" and turn.line.rstrip('”"').endswith("?"):
                 raise ValueError("unfinished ending")
             return replace(turn, delivery=mood, phase=phase, pause_ms=550 if phase == "escalation" else 340,
-                           interrupt=phase == "interrupt")
+                           interrupt=phase == "interrupt", redirected=stalled)
         except ValueError as exc:
             if attempt:
                 if isinstance(exc, MissingStop):
                     return DraftForEdit(actor, exc.line)
+                if repeated and isinstance(exc, RepeatedDraft):
+                    for suggestion in scene.suggestions(opt.lang, topic, phase):
+                        if not echoes(suggestion, turns, forbidden):
+                            return DraftForEdit(actor, spoken(suggestion), director=True)
                 raise ValueError(f"{actor} · {exc}. Add a line or change the situation.") from None
-            if isinstance(exc, RepeatedDraft) and turns and phase != "ending":
+            repeated = isinstance(exc, RepeatedDraft)
+            if repeated:
                 stalled = True
-                phase, event = scene.plan(turns, opt.lang, True)
+                if phase != "ending":
+                    phase, event = scene.plan(turns, opt.lang, True, retry=True)
             opt = replace(opt, seed=(opt.seed + 1) % (2**30))

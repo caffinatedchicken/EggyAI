@@ -650,13 +650,14 @@ class Studio:
             elif kind == "text" and isinstance(value, DraftForEdit):
                 self.continuous = False
                 if self.input.get():
-                    self.status.set("AI line unfinished. Your typed text was kept.")
+                    self.status.set("Draft paused. Your typed text was kept.")
                 else:
                     self.input.set(value.text)
                     self.line_entry.focus_set()
                     self.line_entry.icursor("end")
                     self.line_entry.xview_moveto(1)
-                    self.status.set(f"{value.speaker} · Check the ending in the editor. Edit and press Add line or clear to retry.")
+                    hint = "AI repeated · Prewritten director suggestion" if value.director else "Check the ending"
+                    self.status.set(f"{value.speaker} · {hint}. Edit and press Add line or clear to retry.")
             elif kind == "text":
                 again, self.continuous = self.continuous, False
                 self.refresh((*self.turns, value))

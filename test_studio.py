@@ -265,6 +265,33 @@ class Window(unittest.TestCase):
         self.assertEqual(app.input.get(), "Keep my own line.")
         self.assertEqual(len(app.turns), 2)
 
+    def test_director_suggestion_requires_add_and_approval(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.activate(Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45))
+        app.paths.update(exe="fixture", model="fixture", Trog="voice")
+        for text in ("Dude, the gravy queue.", "Who started the gravy queue?",
+                     "I just joined the gravy queue.", "The gravy queue is a technical matter."):
+            app.input.set(text)
+            app.add()
+        before = app.turns
+        with patch("studio.Llama.generate", return_value=before[0].line) as model, \
+             patch("studio.Piper.render") as synth:
+            app.run_btn.invoke()
+            self.wait()
+            self.assertEqual(model.call_count, 2)
+            self.assertIn("director suggestion", app.status.get())
+            self.assertIn("wishbone", app.input.get())
+            self.assertFalse(app.continuous)
+            self.assertEqual(app.turns, before)
+            self.assertFalse(app.approved)
+            app.input.set("Dude, that wishbone is evidence.")
+            app.add_btn.invoke()
+            self.assertEqual(app.turns[-1].speaker, "Stoner Dave")
+            self.assertEqual(app.turns[-1].line, "Dude, that wishbone is evidence.")
+            synth.assert_not_called()
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):

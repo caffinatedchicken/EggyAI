@@ -173,7 +173,27 @@ class Scene:
     def done(self, turns):
         return len(turns) >= self.limit or bool(turns and turns[-1].phase == "ending")
 
-    def plan(self, turns, lang, stalled=False):
+    def suggestions(self, lang, topic, phase):
+        """Local writing prompts for the editor after two rejected echoes."""
+        if phase == "ending":
+            return (("Vi sender regningen til den, der tændte mikrofonen.", "Det var derfor, jeg sagde op i går.")
+                    if lang == "da" else
+                    ("Bill whoever switched this microphone on.", "And that's why I resigned yesterday."))
+        options = (("Vent, hvem har sat studiet til salg?", "Der står en mand med en faktura udenfor.")
+                   if lang == "da" else
+                   ("Hang on, who put the studio up for sale?", "There's a man outside with an invoice."))
+        if topic == self.template[1] and self.template in TEMPLATES[lang]:
+            lines = (("Hvorfor ligger der et ønskeben i din lomme?", "Satellitten vil have sit medlemskort tilbage.",
+                      "Hvem har malet lærerens kop fast til bordet?", "Hvorfor er vores sponsor i håndjern?",
+                      "Min skygge har lige bedt om et stykke til.")
+                     if lang == "da" else
+                     ("Why is there a wishbone in your pocket?", "The satellite wants its membership card back.",
+                      "Who painted the teacher's mug to the table?", "Why is our sponsor in handcuffs?",
+                      "My shadow just asked for another slice."))
+            return (lines[TEMPLATES[lang].index(self.template)], *options)
+        return options
+
+    def plan(self, turns, lang, stalled=False, *, retry=False):
         if self.done(turns):
             raise ValueError("Scene complete. Undo or reset for another take.")
         n = len(turns)
@@ -185,6 +205,13 @@ class Scene:
             # One disruption, then wrap up if the cast gets stuck again.
             if any(t.phase == "interrupt" for t in turns[-3:]):
                 return "ending", self.template[6]
+            if not retry:
+                # Bring forward an unused event from the user's own scene.
+                phases = {t.phase for t in turns}
+                if "escalation" not in phases:
+                    if "complication" not in phases:
+                        return "complication", self.template[4]
+                    return "escalation", self.template[5]
             return "interrupt", ("En lytter afbryder og kræver en offentlig undskyldning."
                                  if lang == "da" else "A caller interrupts and demands a public apology.")
         if n == 0:
