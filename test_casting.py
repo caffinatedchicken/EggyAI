@@ -133,6 +133,46 @@ class Casting(unittest.TestCase):
         render((turn,), {"Brian": actor}, "en", self.cancel, self.cards)
         self.assertEqual(actor.render.call_args.args[0], "Sold!")
 
+    def test_unmarked_narration_stays_out_of_audio(self):
+        actor = Mock()
+        actor.render.return_value = voice()
+        for text in ("Dave pauses, eyes wide as the phone rings again.",
+                     "Stoner Dave clears his throat.", "Listen! The mic picks up the crunch of raw chicken.",
+                     "Dave rømmer sig.", "Mikrofonen opfanger en knasende lyd."):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "stage direction"):
+                render((Turn("Stoner Dave", text),), {"Stoner Dave": actor}, "en", self.cancel, self.cards)
+        actor.render.assert_not_called()
+        for text in ("Dave, pause the show!", "Dave, hold en pause!", "I heard the phone ring.",
+                     "The microphone has the munchies.", "I think Dave pauses too often."):
+            self.assertEqual(spoken(text, "Stoner Dave"), text)
+
+    def test_directed_retake_keeps_actor_and_event(self):
+        scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45)
+        script = (Turn("Stoner Dave", "Was that the phone?"), Turn("Trog", "I heard something."))
+        for cue, line in (("Dave pauses, eyes wide as the phone rings again.", "I swear I unplugged it."),
+                          ("The mic picks up the crunch of raw chicken.", "Did you just eat the evidence?")):
+            model = Mock()
+            model.generate.side_effect = [cue, line]
+            turn = direct(scene, self.cards, script, scene.template[1], "Deadpan", "",
+                          model, Options(lang="en"), self.cancel)
+            self.assertEqual(turn.line, line)
+            first, retry = model.generate.call_args_list
+            self.assertEqual(first.args[1], retry.args[1])
+            self.assertNotIn(cue, retry.args[1])
+            self.assertIn("first person", retry.args[0])
+            self.assertEqual(turn.speaker, json.loads(first.args[1])["next"])
+            script += (turn,)
+        self.assertEqual(script[-1].phase, "complication")
+
+    def test_two_stage_directions_pause_for_review(self):
+        model = Mock()
+        model.generate.side_effect = ["Trog sighs.", "The microphone picks up footsteps."]
+        draft = direct(self.scene, self.cards, (), self.scene.template[1], "Sleepy", "",
+                       model, Options(lang="en"), self.cancel)
+        self.assertIsInstance(draft, DraftForEdit)
+        self.assertTrue(draft.director)
+        self.assertEqual(model.generate.call_count, 2)
+
     def test_dave_then_trog_quotes_and_example(self):
         scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45)
         model = Mock()

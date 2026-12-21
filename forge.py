@@ -63,7 +63,8 @@ def next_actor(turns, actors=TWINS):
 
 
 def add_line(turns, text, actors=TWINS):
-    return (*turns, Turn(next_actor(turns, actors), spoken(text)))
+    actor = next_actor(turns, actors)
+    return (*turns, Turn(actor, spoken(text, actor)))
 
 
 class Memory:
@@ -220,10 +221,29 @@ _ASIDE = re.compile(
     r"(?:jeg prøver igen med|her er) (?:et nyt svar|en ny (?:tanke|replik)))\b", re.IGNORECASE)
 
 
-def spoken(text):
+class StageDirection(ValueError):
+    pass
+
+
+_MIC_CUE = re.compile(r"(?:(?:the )?mic(?:rophone)? picks up|mikrofonen (?:opfanger|fanger lyden af))\b", re.I)
+_ACTION = re.compile(
+    r"(?:pauses|sighs|gasps|chuckles|nods|shrugs|clears (?:his|her|their) throat|"
+    r"leans (?:in|towards? the mic)|holder (?:en )?pause|sukker|gisper|nikker|"
+    r"trækker på skuldrene|rømmer sig|læner sig (?:frem|ind mod mikrofonen))\b", re.I)
+
+
+def spoken(text, speaker=""):
     line = clean(text)
     if any(c in line for c in "*():（）") or re.match(r"^(?:SFX|FX|pause|music|sound effect|regi)\s*[-–—]", line, re.I):
         raise ValueError("extra speaker label or stage direction")
+    # Check only sentence starts and the current speaker's name or short name.
+    # "Dave pauses, ..." is narration. "Dave, pause the show!" is dialogue.
+    names = {speaker.casefold(), speaker.split()[-1].casefold()} if speaker else set()
+    for sentence in re.split(r"(?<=[.!?…])\s+", _unquote(line)):
+        words = sentence.casefold()
+        if _MIC_CUE.match(sentence) or any(
+                words.startswith(name + " ") and _ACTION.match(words, len(name)+1) for name in names):
+            raise StageDirection("stage direction instead of dialogue")
     return line
 
 
@@ -244,7 +264,7 @@ def draft_line(raw, speaker, turns, forbidden):
         line = clean(line)
     except ValueError:
         raise ValueError("unsupported characters") from None
-    spoken(line)
+    spoken(line, speaker)
     if len(line.split()) > 24:
         raise ValueError("reply over 24 words")
     if _ASIDE.match(line) or echoes(line, turns, forbidden):
@@ -388,7 +408,7 @@ def render(turns, voices: dict[str, VoiceProvider], lang, cancel, profiles=None)
         profile = (profiles if profiles is not None else CAST)[turn.speaker]
         options = Options(lang=lang, speed=profile["speed"], volume=profile.get("volume", 65))
         options.check()
-        data = voices[turn.speaker].render(spoken(turn.line), options, cancel)
+        data = voices[turn.speaker].render(spoken(turn.line, turn.speaker), options, cancel)
         with wave.open(io.BytesIO(data), "rb") as wav:
             rate = rate or wav.getframerate()
             if (wav.getframerate() != rate or not 8000 <= rate <= 48000 or
@@ -475,6 +495,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
     stalled = _refrain(dialogue) or (bool(dialogue) and _shared_loop(dialogue[-1].line, dialogue[-7:-1]))
     phase, event = scene.plan(turns, opt.lang, stalled)
     repeated = False
+    narrated = False
     for attempt in range(2):
         if cancel.is_set():
             raise Discard()
@@ -496,10 +517,16 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
                          if opt.lang == "da" else
                          "React to the event with one concrete consequence for this scene. Make a statement.")
         elif event:
-            direction = ("Reagér nu på hændelsen." if opt.lang == "da" else "React to the event now.")
+            direction = ("Sig hvad du ville sige til din medspiller eller lytterne, når det sker."
+                         if opt.lang == "da" else
+                         "Say what you would tell your co-host or listeners when this happens.")
         else:
             direction = _BEATS[opt.lang][len(turns) % len(_BEATS[opt.lang])]
         if attempt:
+            if narrated:
+                direction += (" Tal i første person. Beskriv ikke bevægelser eller lyde."
+                              if opt.lang == "da" else
+                              " Speak in first person. Do not describe movements or sounds.")
             direction += (" Skriv 3 til 8 ord og slut med punktum." if opt.lang == "da" else
                           " Write 3 to 8 words and end with a period.")
         forbidden.extend((direction, event))
@@ -516,12 +543,13 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
             if attempt:
                 if isinstance(exc, MissingStop):
                     return DraftForEdit(actor, exc.line)
-                if repeated and isinstance(exc, RepeatedDraft):
+                if (repeated or narrated) and isinstance(exc, (RepeatedDraft, StageDirection)):
                     for suggestion in scene.suggestions(opt.lang, topic, phase):
                         if not echoes(suggestion, turns, forbidden):
                             return DraftForEdit(actor, spoken(suggestion), director=True)
                 raise ValueError(f"{actor} · {exc}. Add a line or change the situation.") from None
             repeated = isinstance(exc, RepeatedDraft)
+            narrated = isinstance(exc, StageDirection)
             if repeated:
                 stalled = True
                 if phase != "ending":

@@ -498,7 +498,7 @@ class Studio:
                                       initialvalue=self.turns[i].line, parent=self.root)
         if text is not None:
             try:
-                line = replace(self.turns[i], line=spoken(text))
+                line = replace(self.turns[i], line=spoken(text, self.turns[i].speaker))
                 self.refresh((*self.turns[:i], line, *self.turns[i+1:]))
                 self.status.set("Edited. Review the script before rendering.")
             except ValueError:
@@ -515,7 +515,7 @@ class Studio:
             self.input.set("")
             self.status.set("Line added. Review before rendering.")
         except ValueError:
-            self.status.set("Use one plain line up to 160 characters.")
+            self.status.set("Use one spoken line of up to 160 characters without stage directions.")
 
     def undo(self):
         if self.turns:
@@ -656,7 +656,7 @@ class Studio:
                     self.line_entry.focus_set()
                     self.line_entry.icursor("end")
                     self.line_entry.xview_moveto(1)
-                    hint = "AI repeated · Prewritten director suggestion" if value.director else "Check the ending"
+                    hint = "Prewritten director suggestion" if value.director else "Check the ending"
                     self.status.set(f"{value.speaker} · {hint}. Edit and press Add line or clear to retry.")
             elif kind == "text":
                 again, self.continuous = self.continuous, False
