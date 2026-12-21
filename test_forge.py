@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import Mock
 import wave
 
-from forge import (CAST, Discard, MAX_TURNS, Memory, MOODS, Options, SHOWS,
-                   TWINS, add_line, episode, improvise, next_actor, render)
+from forge import (CAST, Discard, Memory, MOODS, Options, SHOWS,
+                   TWINS, add_line, episode, improvise, next_actor, render, selection)
 
 
 def voice(rate=16000):
@@ -80,8 +80,45 @@ class Forge(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 improvise(episode("en", 0), "Studio", "Deadpan", "", model,
                           Options(lang="en"), self.cancel)
-        with self.assertRaises(ValueError):
-            next_actor((None,) * MAX_TURNS)
+
+    def test_long_conversation(self):
+        turns = episode("en", 1)
+        for i in range(125):
+            turns = add_line(turns, f"Caller number {i}.")
+        self.assertEqual(len(turns), 131)
+        self.assertEqual(next_actor(turns), "Trog")
+        self.assertEqual(selection(turns, "Whole conversation"), turns)
+        for count in (12, 6, 2):
+            self.assertEqual(selection(turns, f"Last {count} lines"), turns[-count:])
+        self.assertEqual(selection(turns, "Last line"), turns[-1:])
+        self.assertEqual(selection(turns[:3], "Last 12 lines"), turns[:3])
+        model = Mock()
+        model.generate.return_value = "Trog trace call."
+        improvise(turns, "A phone call", "Deadpan", "", model, Options(lang="en"), self.cancel)
+        data = json.loads(model.generate.call_args.args[1])
+        self.assertEqual(len(data["recent"]), 5)
+        self.assertEqual(data["recent"][-1][1], "Caller number 124.")
+        self.assertNotIn("example", data)
+
+    def test_direction_copy_and_loops(self):
+        topic = "Grog discovers that someone has stolen his identity. Trog suspects Grog."
+        turns = add_line(episode("en", 1), "I'm the station's legal authority. Show your laminated permit.")
+        for echo in (topic, "Grog. Lift quieter. Kitten finally asleep.",
+                     "I’m the station’s legal authority! Show YOUR laminated permit.",
+                     "I'm the station's legal authority. Show your laminated permit now."):
+            model = Mock()
+            model.generate.side_effect = [echo, "Trog found two Grogs on the payroll."]
+            result = improvise(turns, topic, "Deadpan", "", model, Options(lang="en"), self.cancel)
+            self.assertEqual(result.line, "Trog found two Grogs on the payroll.")
+            self.assertEqual(model.generate.call_count, 2)
+            first, second = model.generate.call_args_list
+            self.assertNotEqual(first.args[2].seed, second.args[2].seed)
+        model = Mock()
+        model.generate.return_value = topic
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            improvise((), topic, "Deadpan", "", model, Options(lang="en"), self.cancel)
+        self.assertEqual(model.generate.call_count, 2)
+        self.assertEqual(add_line((), topic)[0].line, topic)
 
     def test_audio_timing_and_cancellation(self):
         voices = {name: Mock() for name in TWINS}

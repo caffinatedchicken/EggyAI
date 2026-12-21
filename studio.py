@@ -13,8 +13,8 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from forge import (CAST, MAX_TURNS, MOODS, SHOWS, TWINS, Memory, add_line,
-                   episode, improvise, next_actor, render)
+from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
+                   episode, improvise, next_actor, render, selection)
 from jobs import Jobs
 from providers import Llama, Options, Piper
 
@@ -55,6 +55,10 @@ class Studio:
         self.root = root
         self.jobs = Jobs()
         self.pending = self.clip = self.playing = None
+        self.approved = ()
+        self.buffered = None
+        self.listening = False
+        self.offset = 0
         self.lang = "da"
         self.index = 0
         self.turns = ()
@@ -116,6 +120,13 @@ class Studio:
         self.add_btn.pack(side="left", padx=(8, 0))
         self.undo_btn = button(row, "Undo", self.undo)
         self.undo_btn.pack(side="left", padx=(6, 0))
+        audio = tk.Frame(left, bg=PANEL)
+        audio.pack(fill="x", pady=(10, 0))
+        label(audio, "Listen to", DIM).pack(side="left")
+        self.scope = combo(audio, tuple(SCOPES), self.invalidate, 20)
+        self.scope.pack(side="left", padx=10)
+        self.range = label(audio, color=MINT, size=9)
+        self.range.pack(side="right")
         controls = tk.Frame(left, bg=PANEL)
         controls.pack(fill="x", pady=(12, 0))
         for key, title, action, color in (
@@ -255,30 +266,29 @@ class Studio:
 
     def refresh(self, turns):
         self.invalidate()
+        append = len(turns) == len(self.turns) + 1 and turns[:-1] == self.turns
         self.turns = turns
         self.page.configure(state="normal")
-        self.page.delete("1.0", "end")
-        for turn in turns:
+        if not append:
+            self.page.delete("1.0", "end")
+        for turn in (turns[-1:] if append else turns):
             self.page.insert("end", turn.speaker.upper() + "   ", turn.speaker)
             self.page.insert("end", turn.line + "\n", "line")
         self.page.configure(state="disabled")
         self.page.see("end")
-        if len(turns) < MAX_TURNS:
-            name = next_actor(turns)
-            self.next.configure(text=f"{name}   /   Type a line or choose AI reply", fg=COLORS[name])
-        else:
-            self.next.configure(text="Scene full   /   Undo or reset")
+        name = next_actor(turns)
+        self.next.configure(text=f"{name}   /   Type a line or choose AI reply", fg=COLORS[name])
         self.buttons()
 
     def add(self, event=None):
-        if self.pending or self.playing:
+        if self.pending or self.listening:
             return
         try:
             self.refresh(add_line(self.turns, self.input.get()))
             self.input.set("")
             self.status.set("Line added. Review before rendering.")
         except ValueError:
-            self.status.set("Use one plain line up to 160 characters. Maximum 12 turns.")
+            self.status.set("Use one plain line up to 160 characters.")
 
     def undo(self):
         if self.turns:
@@ -286,9 +296,11 @@ class Studio:
             self.status.set("Last line removed.")
 
     def buttons(self):
-        ready = not self.pending and not self.playing
-        for btn, active in ((self.add_btn, ready and len(self.turns) < MAX_TURNS),
-                            (self.write_btn, ready and len(self.turns) < MAX_TURNS),
+        ready = not self.pending and not self.listening
+        count = len(self.turns)
+        first = count - len(selection(self.turns, self.scope.get())) + 1
+        self.range.configure(text=f"Lines {first}–{count} of {count}" if count else "No lines")
+        for btn, active in ((self.add_btn, ready), (self.write_btn, ready),
                             (self.undo_btn, ready and self.turns), (self.render_btn, ready and self.turns),
                             (self.play_btn, ready and self.clip), (self.stop_btn, not ready)):
             btn.configure(state="normal" if active else "disabled")
@@ -317,64 +329,103 @@ class Studio:
             self.status.set("Choose a local Piper voice with Voice… on either character.")
             return
         self.invalidate()
-        script, lang = self.turns, self.lang
-        voices = {name: Piper(self.paths[name] or path) for name in TWINS}
-        self.pending = "audio"
-        self.status.set(f"Rendering {len(script)} lines locally. Press Stop to cancel.")
-        self.jobs.submit(lambda cancel: render(script, voices, lang, cancel))
+        self.approved = selection(self.turns, self.scope.get())
+        self.speakers = {name: Piper(self.paths[name] or path) for name in TWINS}
+        self.batch(0)
+        self.status.set(f"Preparing {min(AUDIO_BATCH, len(self.approved))} of {len(self.approved)} lines locally…")
         self.buttons()
+
+    def batch(self, start):
+        lines = self.approved[start:start+AUDIO_BATCH]
+        lang, speakers = self.lang, self.speakers
+        self.pending = "audio" if start == 0 else "next"
+        self.jobs.submit(lambda cancel: render(lines, speakers, lang, cancel))
 
     def listen(self):
-        if os.name != "nt" or not self.clip:
+        if not self.clip or self.pending or self.listening:
+            return
+        if os.name != "nt":
             self.status.set("Audio preview requires Windows and a rendered clip.")
             return
-        import winsound
-        # WinMM requires the WAV buffer to live until the async sound ends.
-        self.playing = ctypes.create_string_buffer(self.clip)
-        play = ctypes.WinDLL("winmm").PlaySoundW
-        play.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
-        if play(self.playing, None, winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT):
-            self.status.set("Playing on the Windows default device.")
-            with wave.open(io.BytesIO(self.clip)) as w:
-                self.until = time.monotonic() + w.getnframes() / w.getframerate() + .2
-        else:
-            self.playing = None
+        self.offset = 0
+        self.listening = True
+        self.play_batch(self.clip)
+
+    def play_batch(self, clip):
+        if not self.start_sound(clip):
+            self.stop()
             self.status.set("Audio device unavailable.")
+            return
+        end = min(self.offset + AUDIO_BATCH, len(self.approved))
+        base = len(self.turns) - len(self.approved)
+        self.status.set(f"Playing lines {base + self.offset + 1}–{base + end} on the Windows default device.")
+        self.offset = end
+        more = end < len(self.approved)
+        with wave.open(io.BytesIO(clip)) as w:
+            self.until = time.monotonic() + w.getnframes() / w.getframerate() + (.34 if more else .2)
+        if more:
+            self.batch(end)
         self.buttons()
 
-    def stop(self):
-        self.jobs.cancel()
-        self.pending = None
+    def start_sound(self, clip):
+        import winsound
+        # WinMM requires the WAV buffer to live until the async sound ends.
+        self.playing = ctypes.create_string_buffer(clip)
+        play = ctypes.WinDLL("winmm").PlaySoundW
+        play.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        return play(self.playing, None, winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+
+    def stop_sound(self):
         if self.playing:
             import winsound
             winsound.PlaySound(None, 0)
             self.playing = None
+
+    def stop(self):
+        self.jobs.cancel()
+        self.pending = self.buffered = None
+        self.listening = False
+        self.stop_sound()
         self.status.set("Stopped.")
         self.buttons()
 
     def invalidate(self, *args):
-        if self.pending or self.playing:
+        if self.pending or self.listening:
             self.stop()
+        if self.clip:
+            self.status.set("Playback selection changed. Review and render again.")
+        self.approved = ()
         self.clip = None
         self.buttons()
 
     def tick(self):
-        if self.playing and time.monotonic() >= self.until:
-            self.stop()
-            self.status.set("Ready to replay.")
         result = self.jobs.poll()
         if result:
             kind, self.pending = self.pending, None
             value, elapsed = result
             if value is None:
+                self.stop()
                 self.status.set(elapsed)
             elif kind == "text":
                 self.refresh((*self.turns, value))
                 self.status.set("AI draft added. Review before rendering or undo to retry.")
             elif kind == "audio":
                 self.clip = value
-                self.status.set(f"Voice ready in {elapsed} s. Press Listen.")
+                self.status.set(f"Ready in {elapsed} s. Press Listen." +
+                                (" Later lines render during playback." if len(self.approved) > AUDIO_BATCH else ""))
+            elif kind == "next":
+                self.buffered = value
             self.buttons()
+        if self.listening and time.monotonic() >= self.until:
+            self.stop_sound()
+            if self.buffered:
+                clip, self.buffered = self.buffered, None
+                self.play_batch(clip)
+            elif self.pending:
+                self.status.set("Preparing the next lines locally…")
+            else:
+                self.stop()
+                self.status.set("Ready to replay.")
         self.timer = self.root.after(90, self.tick)
 
     def close(self):

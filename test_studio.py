@@ -10,7 +10,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from forge import Memory
+from forge import Memory, episode
 from studio import Studio
 from test_forge import voice
 
@@ -73,6 +73,53 @@ class Window(unittest.TestCase):
         app.change_language()
         self.assertEqual(app.paths["Grog"], "")
         self.assertFalse(self.errors)
+
+    @unittest.skipUnless(os.name == "nt", "Windows playback")
+    def test_long_take_and_tail(self):
+        app = self.ui
+        app.paths["Grog"] = "fixture"
+        app.refresh(episode("da", 0) * 2)
+        app.input.set("Grog fortsætter.")
+        app.add_btn.invoke()
+        self.assertEqual(len(app.turns), 13)
+        self.assertEqual(str(app.write_btn["state"]), "normal")
+        self.assertIn("Grog fortsætter.", app.page.get("1.0", "end"))
+        with patch("studio.Piper.render", return_value=voice()) as synth, \
+                patch.object(app, "start_sound", return_value=True) as play:
+            app.speak()
+            self.wait()
+            self.assertEqual(synth.call_count, 6)
+            self.assertFalse(app.listening)
+            app.listen()
+            self.wait()
+            for end in (6, 12, 13):
+                self.assertEqual(app.offset, end)
+                self.assertTrue(app.listening)
+                app.until = 0
+                self.root.after_cancel(app.timer)
+                app.tick()
+                self.wait()
+            self.assertFalse(app.listening)
+            self.assertEqual(play.call_count, 3)
+            self.assertEqual([x.args[0] for x in synth.call_args_list],
+                             [t.line for t in app.turns])
+            app.listen()
+            app.scope.set("Last 2 lines")
+            app.scope.event_generate("<<ComboboxSelected>>")
+            self.root.update()
+            self.assertFalse(app.listening)
+            self.assertIsNone(app.clip)
+            self.assertIsNone(app.buffered)
+            synth.reset_mock()
+            app.speak()
+            self.wait()
+            self.assertEqual([x.args[0] for x in synth.call_args_list],
+                             [t.line for t in app.turns[-2:]])
+            app.listen()
+            app.stop_btn.invoke()
+            self.assertFalse(app.listening)
+            self.assertIsNone(app.pending)
+            self.assertFalse(self.errors)
 
     def test_controls_fit(self):
         app = self.ui
