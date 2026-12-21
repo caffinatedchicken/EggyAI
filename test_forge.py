@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import wave
 
 from forge import (CAST, Discard, Memory, MOODS, Options, SHOWS,
-                   TWINS, add_line, episode, improvise, next_actor, render, selection)
+                   TWINS, add_line, echoes, episode, improvise, next_actor, render, selection)
 
 
 def voice(rate=16000):
@@ -171,6 +171,59 @@ class Forge(unittest.TestCase):
             improvise((), topic, "Deadpan", "", model, Options(lang="en"), self.cancel)
         self.assertEqual(model.generate.call_count, 2)
         self.assertEqual(add_line((), topic)[0].line, topic)
+
+    def test_reworded_loop_retries_with_new_direction(self):
+        turns = add_line(episode("en", 2), "Grog will help find keys for the keys.")
+        turns = add_line(turns, "Trog will laminate the spare keys.")
+        model = Mock()
+        model.generate.side_effect = ["Grog wants to help Trog find the keys again.",
+                                      "Wait, the floor just unlocked."]
+        line = improvise(turns, "Leg day", "Protective", "Bad knees.", model,
+                         Options(lang="en"), self.cancel)
+        self.assertEqual(line.line, "Wait, the floor just unlocked.")
+        first, retry = model.generate.call_args_list
+        data = json.loads(first.args[1])
+        self.assertEqual(len(data["recent"]), 5)
+        data["recent"] = [["Trog", turns[-1].line]]
+        self.assertEqual(json.loads(retry.args[1]), data)
+        self.assertIn("different object", retry.args[0])
+        self.assertNotIn("wants to help", retry.args[1])
+        self.assertNotEqual(first.args[2].seed, retry.args[2].seed)
+        self.assertEqual(len(turns), 8)
+
+    def test_same_prop_new_outcome_and_manual_repetition(self):
+        turns = add_line((), "Grog will help Trog find the missing boots.")
+        turns = add_line(turns, "Trog will laminate the boots to prevent loss.")
+        turns = add_line(turns, "Where did the boots go?")
+        self.assertTrue(echoes("Trog laminates his boots to prevent losing them.", turns, []))
+        self.assertTrue(echoes("Trog laminates boots for boots inside the other boots.", turns, []))
+        for line in ("The laminated boots won't bend at the ankle.",
+                     "Trog laminates the boots and now the machine walks.",
+                     "Where did the boots go next?", "Boots?"):
+            self.assertFalse(echoes(line, turns, []), line)
+        self.assertEqual(add_line(turns, turns[1].line)[-1], turns[1])
+
+    def test_danish_repeated_action_and_running_gag(self):
+        turns = add_line((), "Hvor er madpakken?")
+        turns = add_line(turns, "Trog laminerer madpakken for at beskytte den.")
+        turns = add_line(turns, "Den er stadig varm.")
+        model = Mock()
+        model.generate.side_effect = ["Nu laminerer Trog din madpakke igen for at beskytte den.",
+                                      "Maskinen har spist frokosten."]
+        result = improvise(turns, "Frokost", "Søvnig", "", model, Options(), self.cancel)
+        self.assertEqual(result.line, "Maskinen har spist frokosten.")
+        first, retry = model.generate.call_args_list
+        self.assertIn(CAST["Trog"]["da"]["voice"], first.args[0])
+        self.assertNotIn(CAST["Trog"]["da"]["belief"], first.args[0])
+        self.assertIn("anden genstand", retry.args[0])
+
+    def test_ai_cannot_read_the_direction_as_dialogue(self):
+        model = Mock()
+        model.generate.side_effect = ["Open the scene with a concrete discovery.",
+                                      "The safe is full of sandwiches."]
+        line = improvise((), "Bank", "Deadpan", "", model, Options(lang="en"), self.cancel)
+        self.assertEqual(line.line, "The safe is full of sandwiches.")
+        self.assertEqual(model.generate.call_count, 2)
 
     def test_audio_timing_and_cancellation(self):
         voices = {name: Mock() for name in TWINS}
