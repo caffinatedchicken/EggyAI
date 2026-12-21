@@ -178,7 +178,7 @@ class Forge(unittest.TestCase):
         model = Mock()
         model.generate.side_effect = ["Grog wants to help Trog find the keys again.",
                                       "Wait, the floor just unlocked."]
-        line = improvise(turns, "Leg day", "Protective", "Bad knees.", model,
+        line = improvise(turns, "After the workout", "Protective", "Bad knees.", model,
                          Options(lang="en"), self.cancel)
         self.assertEqual(line.line, "Wait, the floor just unlocked.")
         first, retry = model.generate.call_args_list
@@ -224,6 +224,71 @@ class Forge(unittest.TestCase):
         line = improvise((), "Bank", "Deadpan", "", model, Options(lang="en"), self.cancel)
         self.assertEqual(line.line, "The safe is full of sandwiches.")
         self.assertEqual(model.generate.call_count, 2)
+
+    def test_shared_loop_and_new_consequence(self):
+        turns = ()
+        for line in ("My boots are lonely.", "Your boots are lonely too?",
+                     "I think the boots are lonely."):
+            turns = add_line(turns, line)
+        # Trog has only said this once, but both twins are stuck on the same pair.
+        self.assertTrue(echoes("I bet the boots are lonely.", turns, []))
+        self.assertFalse(echoes("The lonely boots just joined a dating agency.", turns, []))
+        self.assertFalse(echoes("Next caller number three.", turns, []))
+        solo = ()
+        for line in ("Lonely boots.", "What?", "Boots lonely.", "Again?", "Both boots lonely."):
+            solo = add_line(solo, line)
+        self.assertFalse(echoes("Are the boots lonely?", solo, []))
+
+    def test_prepared_event_is_data_and_custom_situation_takes_priority(self):
+        for lang in ("da", "en"):
+            for index, show in enumerate(SHOWS[lang]):
+                turns = episode(lang, index)
+                model = Mock()
+                model.generate.return_value = "Giv mig en skovl." if lang == "da" else "Pass me the shovel."
+                def generate(script, topic):
+                    improvise(script, topic, MOODS[lang][0], "", model, Options(lang=lang), self.cancel)
+                    system, prompt, *_ = model.generate.call_args.args
+                    data = json.loads(prompt)
+                    if "event" in data:
+                        self.assertNotIn(data["event"], system)
+                    return data
+                data = generate(turns, show["title"])
+                if turns:
+                    self.assertEqual(data["event"], show["events"][0])
+                    self.assertNotIn("event", generate(turns[:-1], show["title"]))
+                    self.assertNotIn("event", generate(turns, "New situation"))
+                    self.assertNotIn("event", generate(add_line(turns, "Okay."), show["title"]))
+                else:
+                    self.assertNotIn("event", data)
+
+    def test_stalled_dialogue_gets_event_before_next_draft(self):
+        turns = episode("en", 2)
+        for line in ("The keys are lonely.", "Both keys look lonely.",
+                     "I bet the keys are lonely.", "Your keys are lonely."):
+            turns = add_line(turns, line)
+        model = Mock()
+        model.generate.side_effect = ["My keys are lonely.", "Quick, hide in the lockers."]
+        line = improvise(turns, "Leg day", "Deadpan", "", model, Options(lang="en"), self.cancel)
+        self.assertEqual(line.line, "Quick, hide in the lockers.")
+        first, second = [json.loads(c.args[1]) for c in model.generate.call_args_list]
+        self.assertEqual(first["recent"], [["Trog", turns[-1].line]])
+        self.assertIn(first["event"], SHOWS["en"][2]["events"][1:])
+        self.assertNotEqual(first["event"], second["event"])
+        self.assertEqual(second["recent"], first["recent"])
+
+    def test_director_and_model_asides_stay_out_of_dialogue(self):
+        for lang, aside, good in (
+                ("en", "I'll try again with a fresh thought.", "I'll try again with a hammer."),
+                ("da", "Jeg prøver igen med en ny replik.", "Jeg prøver igen med en hammer.")):
+            show = SHOWS[lang][2]
+            for bad in (aside, show["events"][0]):
+                model = Mock()
+                model.generate.side_effect = [bad, good]
+                result = improvise(episode(lang, 2), show["title"], MOODS[lang][1], "",
+                                   model, Options(lang=lang), self.cancel)
+                self.assertEqual(result.line, good)
+                self.assertEqual(model.generate.call_count, 2)
+                self.assertNotIn(bad, model.generate.call_args.args[1])
 
     def test_audio_timing_and_cancellation(self):
         voices = {name: Mock() for name in TWINS}

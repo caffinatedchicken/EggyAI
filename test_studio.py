@@ -150,6 +150,29 @@ class Window(unittest.TestCase):
         self.assertFalse(app.clip)
         self.assertFalse(app.listening)
 
+    def test_double_echo_keeps_script_editable(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.show.current(2)
+        app.change_show()
+        app.paths.update(exe="fixture", model="fixture")
+        before = app.turns
+        with patch("studio.Llama.generate", return_value=before[-1].line) as provider:
+            app.write_btn.invoke()
+            self.wait()
+            self.assertEqual(provider.call_count, 2)
+        self.assertIn("Change the situation", app.status.get())
+        self.assertEqual(app.turns, before)
+        self.assertIsNone(app.clip)
+        self.assertEqual(str(app.write_btn["state"]), "normal")
+        app.topic.set("Surprise inspection")
+        with patch("studio.Llama.generate", return_value="Hide the exercise bike."):
+            app.write_btn.invoke()
+            self.wait()
+        self.assertEqual(app.turns[:-1], before)
+        self.assertEqual(app.turns[-1].line, "Hide the exercise bike.")
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):
