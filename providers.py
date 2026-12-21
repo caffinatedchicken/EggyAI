@@ -73,9 +73,9 @@ def local_path(path, *, new=False):
 
 
 def local(path,ext):
-    p=local_path(path)
-    if p.suffix.lower()!=ext:
+    if Path(path).suffix.lower()!=ext:
         raise ValueError("Choose an absolute local file")
+    p=local_path(path)
     if not p.is_file():
         raise ValueError("Missing local file")
     return p
