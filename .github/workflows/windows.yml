@@ -17,4 +17,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Run offline tests
-        run: python -I -m unittest discover -s . -v
+        run: python -I -B -m unittest discover -s . -v
+      - name: Package the standalone studio
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package/EggyAI -Force | Out-Null
+          Copy-Item -Path *.py,cast.json,shows.json,Start-EggyAI.cmd,README.md,LICENSE -Destination package/EggyAI
+          Set-Location package/EggyAI
+          python -I -B -m unittest discover -s . -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EggyAI-Character-Forge-Windows
+          path: package/
+          if-no-files-found: error
