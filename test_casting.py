@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from casting import Library, MOODS, Scene, TEMPLATES, random_cast
-from forge import CAST, DraftForEdit, Memory, Options, Turn, direct, render, spoken
+from forge import CAST, DraftForEdit, Memory, Options, Turn, direct, recent_events, render, spoken
 from test_forge import voice
 
 
@@ -38,6 +38,34 @@ class Casting(unittest.TestCase):
         self.assertEqual(notes.read("en", "Flo"), "Dave ate my dinner.")
         notes.save("en", "Flo", "")
         self.assertEqual(fresh.cards("en")["Flo"]["example"], original["example"])
+
+    def test_protein_ransom_cues_follow_script_and_undo(self):
+        for lang, lines in (
+                ("en", ("Grog refuse ransom.", "Trog need proof first.", "Who held the camera?",
+                        "Trog sees mirror.", "Evil Grog hates stairs!", "Trog sold elevator yesterday.")),
+                ("da", ("Grog nægter at betale.", "Trog kræver bevis.", "Hvem holdt kameraet?",
+                        "Trog ser spejl.", "Onde Grog hader trapper!", "Trog solgte elevatoren i går."))):
+            template = TEMPLATES[lang][-1]
+            scene = Scene(("Grog", "Trog"), template, 6, 90)
+            cards = self.library.cards(lang)
+            model = Mock()
+            model.generate.side_effect = lines
+            turns = ()
+            for _ in lines:
+                turn = direct(scene, cards, turns, template[1], MOODS[lang][0], "", model,
+                              Options(lang=lang), self.cancel, facts="Studio 9.")
+                turns += (turn,)
+            self.assertTrue(scene.done(turns))
+            self.assertEqual(turns[-1].phase, "ending")
+            self.assertEqual(tuple(t.line for t in turns), lines)
+            prompts = [json.loads(c.args[1]) for c in model.generate.call_args_list]
+            self.assertTrue(all(p["facts"] == "Studio 9." for p in prompts))
+            self.assertNotIn("earlier_events", prompts[2])
+            self.assertEqual(prompts[-1]["earlier_events"], list(template[4:6]))
+            self.assertEqual(recent_events(turns[:-2]), (template[4],))
+            self.assertEqual(recent_events(turns[:2]), ())
+            self.assertEqual(recent_events(turns + (Turn("Grog", "Oh.", story_event="Door opens."),)),
+                             (template[5], "Door opens."))
 
     def test_limits_and_cast(self):
         for lang in MOODS:
@@ -170,7 +198,8 @@ class Casting(unittest.TestCase):
                 spoken(text)
         actor = Mock()
         actor.render.return_value = voice()
-        turn = Turn("Brian", "Sold!", delivery="Delighted", effect="bell", interrupt=True)
+        turn = Turn("Brian", "Sold!", delivery="Delighted", effect="bell", interrupt=True,
+                    story_event="The auctioneer rings a bell.")
         render((turn,), {"Brian": actor}, "en", self.cancel, self.cards)
         self.assertEqual(actor.render.call_args.args[0], "Sold!")
 

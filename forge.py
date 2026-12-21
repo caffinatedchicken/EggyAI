@@ -43,6 +43,7 @@ class Turn:
     effect: str = ""
     interrupt: bool = False
     redirected: bool = False
+    story_event: str = ""
 
 
 @dataclass(frozen=True)
@@ -116,8 +117,16 @@ def _words(line):
     text = unicodedata.normalize("NFKC", line).casefold().replace("’", "'")
     words = re.findall(r"[^\W_]+", text.replace("n't", " not"))
     # Approximate inflections such as madpakke/madpakken. Only for comparison.
-    return tuple(w.removesuffix("s")[:7] if len(w) >= 5 else w
-                 for w in words if w not in _FILLER)
+    return tuple(_stem(w) for w in words if w not in _FILLER)
+
+
+def _stem(word):
+    # Keep words ending in ss intact. Press, presses, pressed and pressing
+    # should count as the same action even in a short line.
+    word = re.sub(r"ss(?:es|ed|ing)$", "ss", word)
+    if len(word) >= 5 and not word.endswith("ss"):
+        word = word.removesuffix("s")
+    return word[:7]
 
 
 def _shared_loop(line, history):
@@ -141,13 +150,17 @@ def _shared_loop(line, history):
 def _same_idea(line, turns):
     """Look for a recycled phrase by the same twin, allowing new punchlines."""
     words = _words(line)
-    if len(words) < 3 or len(line.split()) < 5:
+    if len(words) < 3:
         return False
     # Compare only the actor's three most recent lines. The other twin can
     # quote the setup, and mentioning the same prop alone is never enough.
     stride = 1 if len(turns) > 1 and turns[-1].speaker == turns[-2].speaker else 2
     for turn in turns[-stride:-4*stride:-stride]:
         old = _words(turn.line)
+        if words == old:
+            return True
+        if len(line.split()) < 5:
+            continue
         shared = set(words).intersection(old)
         fresh = set(words).difference(old)
         if len(shared) >= 3 and not fresh:
@@ -228,7 +241,8 @@ class StageDirection(ValueError):
 
 _MIC_CUE = re.compile(r"(?:(?:the )?mic(?:rophone)? picks up|mikrofonen (?:opfanger|fanger lyden af))\b", re.I)
 _ACTION = re.compile(
-    r"(?:pauses|sighs|gasps|chuckles|nods|shrugs|clears (?:his|her|their) throat|"
+    r"(?:(?:gently|slowly|quietly|forsigtigt|langsomt|stille) )?"
+    r"(?:rubs|gnider|pauses|sighs|gasps|chuckles|nods|shrugs|clears (?:his|her|their) throat|"
     r"leans (?:in|towards? the mic)|holder (?:en )?pause|sukker|gisper|nikker|"
     r"trækker på skuldrene|rømmer sig|læner sig (?:frem|ind mod mikrofonen))\b", re.I)
 
@@ -260,7 +274,13 @@ _SELF_REFERENCE = {
 }
 
 
-def _trog_direction(lang):
+def _twin_direction(actor, lang):
+    if actor == "Grog":
+        return (" Grog bruger sit navn i stedet for jeg. Højst 8 små ord. Tal, beskriv ikke bevægelser."
+                if lang == "da" else
+                " Grog speaks in third person. Use Grog instead of I. At most 8 simple words. Speak, never narrate.")
+    if actor != "Trog":
+        return ""
     return (" Trog taler om sig selv i tredje person. Brug højst 8 enkle ord. "
             "Hør fagord som noget fjollet, der lyder næsten ens. Efterlign aldrig den anden."
             if lang == "da" else
@@ -340,7 +360,62 @@ def _relationship(context, forbidden, view, partner, lang, opening):
             "Keep your own voice. Never recite memories or ratings.")
 
 
-def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, cancel, *, relationship=None):
+def recent_events(turns):
+    """Rebuild from accepted turns so Undo also unwinds events."""
+    events = []
+    for turn in reversed(turns):
+        if turn.story_event and turn.story_event not in events:
+            events.append(turn.story_event)
+            if len(events) == 2:
+                break
+    return tuple(reversed(events))
+
+
+def _active_bio(bio, turns):
+    """Keep the original card intact but stop prompting a gag already in play."""
+    used = set()
+    for turn in turns[-6:]:
+        words = _words(turn.line)
+        used.update(zip(words, words[1:]))
+    keep = []
+    for sentence in re.split(r"(?<=[.!?])\s+", bio):
+        words = _words(sentence)
+        if used.isdisjoint(zip(words, words[1:])):
+            keep.append(sentence)
+    return " ".join(keep)
+
+
+def _continuity(context, forbidden, turns, facts, lang):
+    """Keep direction separate from speech, even when dialogue history is cut."""
+    if facts.strip():
+        pinned = prompt_field(facts, "Scene memory", 160)
+        context["facts"] = pinned
+        forbidden.append(pinned)
+    events = recent_events(turns)
+    if events:
+        context["earlier_events"] = events
+        forbidden.extend(events)
+    # When a two-part situation is drifting, bring back the neglected clause.
+    # Use its actual wording rather than guessing new facts from the dialogue.
+    parts = re.split(r"(?<=[.!?])\s+", context["scene"])
+    if turns and len(parts) > 1:
+        mentioned = {w for turn in turns[-3:] for w in _words(turn.line)}
+        for part in reversed(parts):
+            details = {w for w in _words(part) if len(w) >= 4 or w.isdigit()}
+            if len(details - mentioned) >= 2 and len(details & mentioned) <= 1:
+                context["focus"] = part
+                forbidden.append(part)
+                break
+    if not any(k in context for k in ("facts", "earlier_events", "focus")):
+        return ""
+    return (" Respektér facts. Tidligere hændelser er allerede sket. Brug focus som baggrund for den nye hændelse. "
+            "Vis en ny konsekvens uden at læse instruktioner op." if lang == "da" else
+            " Respect facts. Earlier events already happened. Connect the new beat to focus if present. "
+            "Show a fresh consequence without reciting the cues.")
+
+
+def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, cancel, *,
+              relationship=None, facts=""):
     speaker = next_actor(turns)
     brother = TWINS[1 - len(turns) % 2]
     if mood not in MOODS[opt.lang]:
@@ -361,25 +436,27 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
     memory = prompt_field(memory, f"{speaker} memory", 240) if memory.strip() else ""
     bio, voice, belief = traits
     system += " " + voice
+    dialogue = _dialogue_context(turns[-8:])
     context = {
         "scene": topic,
         "note": memory,
-        "recent": [[t.speaker, clean(t.line)] for t in turns[-5:]],
+        "recent": [[t.speaker, clean(t.line)] for t in dialogue[-5:]],
         "next": speaker, "mood": mood,
     }
     # Don't keep priming a character's running gag once it is in the script.
     motifs = {w[:5] for w in _words(belief) if len(w) >= 5}
     in_scene = any(w[:5] in motifs for t in turns[-5:] for w in _words(t.line))
-    profile = "" if in_scene else " " + bio + " " + belief
+    profile = "" if in_scene else " " + _active_bio(bio, turns) + " " + belief
     beats = _BEATS[opt.lang]
     opener = "Start scenen med en konkret opdagelse." if opt.lang == "da" else "Open the scene with a concrete discovery."
     direction = beats[len(turns) % len(beats)] if turns else opener
     events, offset = _scene_events(turns, topic, opt.lang)
-    stuck = bool(turns) and _shared_loop(turns[-1].line, turns[-7:-1])
+    stuck = _refrain(dialogue) or (bool(dialogue) and _shared_loop(dialogue[-1].line, dialogue[-7:-1]))
     if stuck:
         context["recent"] = context["recent"][-1:]
         profile = ""
     forbidden = [topic, memory, *traits, direction]
+    system += _continuity(context, forbidden, turns, facts, opt.lang)
     system += _relationship(context, forbidden, relationship, brother, opt.lang,
                             not stuck and (len(turns) < 2 or offset in (0, 1)))
     for actor in TWINS:
@@ -387,15 +464,19 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
         forbidden.append(example)
         if example.startswith(tuple(name + ". " for name in TWINS)):
             forbidden.append(example.split(". ", 1)[1])
-    redirect = stuck or offset == 0
+    redirect = stuck or (offset == 0 and not facts.strip())
+    rerouted = stuck
     for attempt in range(2):
         if cancel.is_set():
             raise Discard()
-        if redirect and events:
+        if redirect and events and not facts.strip():
             # Start with the hook, then give a stalled exchange a different event.
             event = events[0]
             if len(events) > 1 and (offset or attempt):
-                event = events[1 + opt.seed % (len(events) - 1)]
+                choices = [e for e in events[1:] if e not in context.get("earlier_events", ())
+                           and e != context.get("event")]
+                pool = choices or events[1:]
+                event = pool[opt.seed % len(pool)]
             event = prompt_field(event, "Scene event", 160)
             context["event"] = event
             direction = ("Reagér på hændelsen nu med en absurd løsning. Sig kun din replik."
@@ -403,9 +484,9 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
                          "React to the event now with an absurd solution. Speak only your dialogue.")
             forbidden.extend((event, direction))
         elif redirect:
-            direction = ("Reagér med en ny handling og en anden genstand."
+            direction = ("Brug en anden genstand til at løse scenens problem. Drop den gentagne handling."
                          if opt.lang == "da" else
-                         "React with a new action involving a different object.")
+                         "Use a different object to solve the scene's problem. Drop the repeated action.")
             forbidden.append(direction)
         if attempt:
             direction += (" Sig én kort sætning på 3 til 8 ord. Slut med punktum."
@@ -413,12 +494,13 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
                           " Say one short sentence in 3 to 8 words. End with a period.")
         # Provider, installation and timeout failures must not trigger a retry.
         prompt = json.dumps(context, ensure_ascii=False)
-        style = _trog_direction(opt.lang) if speaker == "Trog" else ""
+        style = _twin_direction(speaker, opt.lang)
         raw = model.generate(system + profile + " " + direction + style, prompt, opt, cancel)
         if cancel.is_set():
             raise Discard()
         try:
-            return draft_line(raw, speaker, turns, forbidden, lang=opt.lang)
+            turn = draft_line(raw, speaker, turns, forbidden, lang=opt.lang)
+            return replace(turn, redirected=rerouted, story_event=context.get("event", ""))
         except ValueError as exc:
             if attempt:
                 if isinstance(exc, VoiceMismatch):
@@ -428,6 +510,7 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
                 raise ValueError(f"{speaker} · AI retry failed ({exc}). Try AI reply or add a line.") from None
             redirect = isinstance(exc, RepeatedDraft)
             if redirect:
+                rerouted = True
                 # Break the pattern without feeding a rejected line back into the model.
                 context["recent"] = context["recent"][-1:]
                 profile = ""
@@ -481,10 +564,11 @@ def _refrain(turns):
     """
     if len(turns) < 3:
         return False
-    pairs = []
-    for turn in turns[-3:]:
-        words = _words(turn.line)
-        pairs.append(set(zip(words, words[1:])))
+    lines = [_words(t.line) for t in turns[-3:]]
+    # A countdown or a succession of numbered callers is progressing.
+    if all(w and w[-1].isdigit() for w in lines) and len({w[-1] for w in lines}) == 3:
+        return False
+    pairs = [set(zip(words, words[1:])) for words in lines]
     return bool(set.intersection(*pairs))
 
 
@@ -498,7 +582,8 @@ def _dialogue_context(turns):
     return turns
 
 
-def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, relationship=None):
+def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
+           relationship=None, facts=""):
     """The host chooses words only. The director owns roles, timing and scene state."""
     actor = next_actor(turns, scene.actors)
     partner = None
@@ -512,6 +597,8 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, r
     # Keep literal examples for copy detection. Small models often recycle
     # their wording even when the subject of the scene is entirely different.
     identity = {k: card[k] for k in ("role", "bio", "voice", "trigger") if card.get(k)}
+    if "bio" in identity:
+        identity["bio"] = _active_bio(identity["bio"], turns)
     subject = set(_words(topic + " " + scene.template[2 + scene.actors.index(actor)]))
     for key in ("belief", "likes", "music"):
         if card.get(key) and subject.intersection(_words(card[key])):
@@ -531,6 +618,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, r
     if partner:
         context["partner_role"] = profiles[partner]["role"]
     forbidden = [topic, memory, *scene.template[2:]]
+    system += _continuity(context, forbidden, turns, facts, opt.lang)
     system += _relationship(context, forbidden, relationship, partner, opt.lang, len(turns) < 2)
     forbidden.extend(card[k] for k in ("role", "bio", "voice", "belief", "likes", "trigger", "music") if card.get(k))
     for name in scene.actors:
@@ -554,8 +642,8 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, r
                 context["opening"] = dialogue[0].line
             else:
                 context.pop("opening", None)
-            direction = ("Afslut med pointen nu. Ingen spørgsmål." if opt.lang == "da"
-                         else "Deliver the final punchline now. No questions or new problems.")
+            direction = ("Løs scenens problem med en kort pointe. Ingen spørgsmål." if opt.lang == "da"
+                         else "Resolve the original problem with one punchline. No questions or new problems.")
         elif stalled:
             direction = ("Fortæl hvad der lige er gået galt i scenen. Giv en konkret konsekvens."
                          if opt.lang == "da" else
@@ -568,14 +656,13 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, r
             direction = _BEATS[opt.lang][len(turns) % len(_BEATS[opt.lang])]
         if attempt:
             if narrated:
-                if actor != "Trog":
+                if actor not in TWINS:
                     direction += " Tal i første person." if opt.lang == "da" else " Speak in first person."
                 direction += (" Beskriv ikke bevægelser eller lyde." if opt.lang == "da" else
                               " Do not describe movements or sounds.")
             direction += (" Skriv 3 til 8 ord og slut med punktum." if opt.lang == "da" else
                           " Write 3 to 8 words and end with a period.")
-        if actor == "Trog":
-            direction += _trog_direction(opt.lang)
+        direction += _twin_direction(actor, opt.lang)
         forbidden.extend((direction, event))
         raw = model.generate(system + " " + direction, json.dumps(context, ensure_ascii=False), opt, cancel)
         if cancel.is_set():
@@ -585,7 +672,8 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *, r
             if phase == "ending" and turn.line.rstrip('”"').endswith("?"):
                 raise ValueError("unfinished ending")
             return replace(turn, delivery=mood, phase=phase, pause_ms=550 if phase == "escalation" else 340,
-                           interrupt=phase == "interrupt", redirected=stalled)
+                           interrupt=phase == "interrupt", redirected=stalled,
+                           story_event=event if phase in ("complication", "escalation", "interrupt") else "")
         except ValueError as exc:
             if attempt:
                 if isinstance(exc, VoiceMismatch):

@@ -114,6 +114,11 @@ TEMPLATES = {
          "Find proof the studio exists.", "Pass everything off as normal.",
          "The clock starts counting backwards.", "The next caller claims to be tomorrow's host.",
          "Reveal what was really in the brownie."),
+        ("Protein ransom", "Evil Grog has Grog's phone. He demands three buckets of protein powder to return it.",
+         "Recover the phone without giving up the protein.", "Bargain with the caller and get proof first.",
+         "The caller sends a photo of the phone taken with the phone.",
+         "The exchange is upstairs. Evil Grog skipped leg day.",
+         "Settle the ransom with a punchline about who has to climb the stairs."),
     ),
     "da": (
         ("Kyllingetyven", "Nogen åd den første værts kylling inden udsendelsen.",
@@ -136,6 +141,11 @@ TEMPLATES = {
          "Bevis at studiet findes.", "Lad som om alt er normalt.",
          "Uret begynder at gå baglæns.", "Næste lytter påstår at være morgendagens vært.",
          "Afslør hvad der egentlig var i kagen."),
+        ("Protein som løsesum", "Onde Grog har Grogs telefon. Han kræver tre spande proteinpulver for at give den tilbage.",
+         "Få telefonen igen uden at betale med protein.", "Forhandl med opkalderen og kræv bevis først.",
+         "Opkalderen sender et billede af telefonen taget med telefonen.",
+         "Byttehandlen foregår ovenpå. Onde Grog sprang bentræning over.",
+         "Afgør løsesummen med en pointe om, hvem der skal tage trappen."),
     ),
 }
 
@@ -185,11 +195,11 @@ class Scene:
         if topic == self.template[1] and self.template in TEMPLATES[lang]:
             lines = (("Hvorfor ligger der et ønskeben i din lomme?", "Satellitten vil have sit medlemskort tilbage.",
                       "Hvem har malet lærerens kop fast til bordet?", "Hvorfor er vores sponsor i håndjern?",
-                      "Min skygge har lige bedt om et stykke til.")
+                      "Min skygge har lige bedt om et stykke til.", "Hvorfor sendte opkalderen en tom spand?")
                      if lang == "da" else
                      ("Why is there a wishbone in your pocket?", "The satellite wants its membership card back.",
                       "Who painted the teacher's mug to the table?", "Why is our sponsor in handcuffs?",
-                      "My shadow just asked for another slice."))
+                      "My shadow just asked for another slice.", "Why did the caller send an empty bucket?"))
             return (lines[TEMPLATES[lang].index(self.template)], *options)
         return options
 

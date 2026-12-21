@@ -81,6 +81,54 @@ class Forge(unittest.TestCase):
                 improvise(episode("en", 0), "Studio", "Deadpan", "", model,
                           Options(lang="en"), self.cancel)
 
+    def test_ransom_survives_press_loop_and_redirect(self):
+        turns = episode("en", 1)
+        for line in ("Trog, Grog will bench press Evil Grog to save the phone.",
+                     "Trog bench presses phone to fix it.",
+                     "Grog, stop crushing the phone with those big hands."):
+            turns = add_line(turns, line)
+        demand = "He demands three buckets of protein powder in exchange for returning Grog's phone."
+        topic = "The caller is Evil Grog. " + demand
+        facts = "The buckets are empty."
+        model = Mock()
+        model.generate.side_effect = ["Trog will bench press phone to fix it.",
+                                      "Trog pay in empty buckets.", "Grog fills one with concrete."]
+        opt = Options(lang="en")
+        turn = improvise(turns, topic, "Deadpan", "", model, opt, self.cancel, facts=facts)
+        self.assertTrue(turn.redirected)
+        self.assertEqual(turn.line, "Trog pay in empty buckets.")
+        initial, retry = model.generate.call_args_list
+        self.assertNotEqual(initial.args[2].seed, retry.args[2].seed)
+        for call in (initial, retry):
+            data = json.loads(call.args[1])
+            self.assertEqual(data["focus"], demand)
+            self.assertEqual(data["facts"], facts)
+            self.assertNotIn("event", data)
+        improvise((*turns, turn), "The lift breaks.", "Protective", "", model, opt, self.cancel, facts=facts)
+        system, prompt, *_ = model.generate.call_args.args
+        self.assertIn("third person", system)
+        self.assertEqual(json.loads(prompt)["recent"], [["Trog", turn.line]])
+        self.assertEqual(json.loads(prompt)["facts"], facts)
+        self.assertNotIn("bench", prompt)
+        self.assertNotIn("bench-pressed", system)
+        self.assertIn("bench-pressed", CAST["Grog"]["en"]["bio"])
+        self.assertIn("literally", system)
+
+    def test_cues_and_narration_are_not_spoken(self):
+        for lang, narration, reply in (
+                ("en", "Grog gently rubs Trog's belly to silence the ringing.", "Grog hear dial tone!"),
+                ("da", "Grog gnider forsigtigt Trogs mave.", "Grog hører klartone!")):
+            turns = episode(lang, 1)
+            model = Mock()
+            facts = "Evil Grog demands payment."
+            model.generate.side_effect = [narration, reply, facts, reply]
+            for _ in range(2):
+                turn = improvise(turns, SHOWS[lang][1]["title"], MOODS[lang][0], "", model,
+                                 Options(lang=lang), self.cancel, facts=facts)
+                self.assertEqual(turn.line, reply)
+                self.assertFalse(turn.story_event)
+            self.assertEqual(model.generate.call_count, 4)
+
     def test_long_conversation(self):
         turns = episode("en", 1)
         for i in range(125):
@@ -275,6 +323,12 @@ class Forge(unittest.TestCase):
         self.assertIn(first["event"], SHOWS["en"][2]["events"][1:])
         self.assertNotEqual(first["event"], second["event"])
         self.assertEqual(second["recent"], first["recent"])
+        self.assertEqual(line.story_event, second["event"])
+        model.generate.side_effect = ["Trog hiding under towels."]
+        improvise((*turns, line), "Leg day", "Deadpan", "", model, Options(lang="en"), self.cancel)
+        after = json.loads(model.generate.call_args.args[1])
+        self.assertEqual(after["earlier_events"], [second["event"]])
+        self.assertEqual(after["recent"], [[line.speaker, line.line]])
 
     def test_director_and_model_asides_stay_out_of_dialogue(self):
         for lang, aside, good in (

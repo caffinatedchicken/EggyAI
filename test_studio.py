@@ -36,6 +36,33 @@ class Window(unittest.TestCase):
         self.assertFalse(self.errors)
         self.assertFalse(self.ui.pending)
 
+    def test_scene_memory_is_shared_but_off_mic(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.paths.update(exe="fixture", model="fixture")
+        for scene in (None, Scene(("Grog", "Trog"), TEMPLATES["en"][-1], 6, 90)):
+            app.activate(scene)
+            facts = "All three buckets are empty."
+            with patch("studio.simpledialog.askstring", side_effect=[facts, None, "x"*161, ""]):
+                app.facts_btn.invoke()
+                app.facts_btn.invoke()
+                app.facts_btn.invoke()
+                self.assertEqual(app.facts, facts)
+                app.topic.set("The lift stops.")
+                with patch("studio.Llama.generate", return_value="Grog take stairs.") as model:
+                    app.write_btn.invoke()
+                    self.wait()
+                    self.assertIn(facts, model.call_args.args[1])
+                self.assertNotIn(facts, app.page.get("1.0", "end"))
+                self.assertEqual(app.turns[-1].line, "Grog take stairs.")
+                app.facts_btn.invoke()
+                self.assertFalse(app.facts)
+            with patch("studio.simpledialog.askstring", return_value=facts):
+                app.facts_btn.invoke()
+            app.reset()
+            self.assertFalse(app.facts)
+
     def test_interview(self):
         app = self.ui
         self.assertIn("Killing", app.page.get("1.0", "end"))

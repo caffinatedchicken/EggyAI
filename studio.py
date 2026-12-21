@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import sys
+import textwrap
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -18,7 +19,7 @@ import audition
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
 from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
-from forge import DraftForEdit, direct, spoken
+from forge import DraftForEdit, direct, recent_events, spoken
 from jobs import Jobs
 from relationships import LEVELS, TRAITS, MAX_EVENTS, EVENT_SIZE, Relationship, Relationships
 from providers import Llama, Options, Piper, clean
@@ -79,6 +80,7 @@ class Studio:
         self.paths = {key: "" for key in ("exe", "model", *TWINS)}
         self.notes, self.moods, self.voices = {}, {}, {}
         self.topic, self.input = tk.StringVar(), tk.StringVar()
+        self.facts = ""
         self.status = tk.StringVar()
         root.title("EggyAI   /   Character Forge")
         root.configure(bg=INK)
@@ -117,7 +119,12 @@ class Studio:
         self.show = combo(bar, self.titles(), self.change_show, 22)
         self.show.pack(side="left", fill="x", expand=True)
         button(bar, "Reset scene", self.reset).pack(side="right", padx=(8, 0))
-        label(left, "Situation for the next AI line", DIM, 9).pack(fill="x", pady=(9, 3))
+        director = tk.Frame(left, bg=PANEL)
+        director.pack(fill="x", pady=(6, 3))
+        self.facts_btn = button(director, "Scene memory…", self.edit_facts)
+        self.facts_btn.configure(pady=3)
+        self.facts_btn.pack(side="right")
+        label(director, "DIRECTOR    /    Situation · off mic", GOLD, 9, True).pack(side="left")
         entry(left, self.topic).pack(fill="x", ipady=4)
         script = tk.Frame(left, bg=INK)
         script.pack(fill="both", expand=True, pady=10)
@@ -489,6 +496,7 @@ class Studio:
         self.load_scene()
 
     def load_scene(self):
+        self.facts = ""
         if self.scene:
             self.topic.set(self.scene.template[1])
             self.input.set("")
@@ -513,14 +521,36 @@ class Studio:
         self.page.configure(state="disabled")
         self.page.see("end")
         name = next_actor(turns, self.actors)
-        hint = "Type a line or choose AI reply"
+        hint = "Spoken dialogue · type a line or use AI reply"
         if self.scene:
-            hint = f"Line {len(turns)+1} of {self.scene.limit} max  ·  ~{self.scene.seconds} s target"
+            hint = f"Dialogue {len(turns)+1}/{self.scene.limit}  ·  ~{self.scene.seconds} s target"
         if self.scene and self.scene.done(turns):
             self.next.configure(text="Scene complete   /   Review or double-click to edit", fg=MINT)
         else:
             self.next.configure(text=f"{name}   /   {hint}", fg=(GOLD, MINT)[self.actors.index(name)])
         self.buttons()
+
+    def edit_facts(self):
+        if self.pending or self.listening:
+            return
+        hint = ("Shared facts for this scene only (160 characters).\n"
+                "Keep while changing the situation. Clear to unpin.\n"
+                "Reset scene also clears these facts.")
+        events = recent_events(self.turns)
+        if events:
+            hint += "\n\nRecent director cues (Undo to rewind)\n"
+            hint += "\n".join(textwrap.fill(e, 55) for e in events)
+        text = simpledialog.askstring("Scene memory", hint + "\n\nPinned facts",
+                                      initialvalue=self.facts, parent=self.root)
+        if text is None:
+            return
+        try:
+            self.facts = clean(text) if text.strip() else ""
+        except ValueError:
+            self.status.set("Scene memory unchanged. Use one line of plain text, up to 160 characters.")
+            return
+        self.buttons()
+        self.status.set("Facts pinned for this scene." if self.facts else "Pinned facts cleared.")
 
     def edit_turn(self, event):
         if self.pending or self.listening:
@@ -559,6 +589,9 @@ class Studio:
     def buttons(self):
         ready = not self.pending and not self.listening
         self.lab_btn.configure(state="normal" if ready else "disabled")
+        self.facts_btn.configure(state="normal" if ready else "disabled",
+                                 text="Scene memory ✓" if self.facts else "Scene memory…",
+                                 fg=MINT if self.facts else TEXT)
         self.pair_btn.configure(state="normal" if ready and len(self.actors) == 2 else "disabled")
         count = len(self.turns)
         first = count - len(selection(self.turns, self.scope.get())) + 1
@@ -591,14 +624,14 @@ class Studio:
         self.pending = "text"
         self.status.set(f"{actor} is improvising locally…")
         self.continuous = continuous
-        view = self.pair.get(actor)
+        view, facts = self.pair.get(actor), self.facts
         if self.scene:
             scene, profiles = self.scene, self.profiles
             self.jobs.submit(lambda cancel: direct(scene, profiles, script, topic, mood, note, model, options,
-                                                   cancel, relationship=view))
+                                                   cancel, relationship=view, facts=facts))
         else:
             self.jobs.submit(lambda cancel: improvise(script, topic, mood, note, model, options,
-                                                      cancel, relationship=view))
+                                                      cancel, relationship=view, facts=facts))
         self.buttons()
 
     def speak(self):
