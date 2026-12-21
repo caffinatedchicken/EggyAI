@@ -100,6 +100,58 @@ class Forge(unittest.TestCase):
         self.assertEqual(data["recent"][-1][1], "Caller number 124.")
         self.assertNotIn("example", data)
 
+    def test_leg_day_retry(self):
+        turns = add_line(episode("en", 2), "Grog, why are we still here?")
+        self.assertEqual(len(turns), 7)
+        for bad in ("", "Trog:  ", "x" * 161 + ".", "words " * 25 + ".",
+                    "Trog: One.\nGrog: Two.", "Still thinking", "<|im_end|>"):
+            with self.subTest(bad=bad):
+                model = Mock()
+                model.generate.side_effect = [bad, "Trog: Floor has both sets of keys."]
+                result = improvise(turns, "Leg day", "Sleepy", "", model,
+                                   Options(lang="en"), self.cancel)
+                self.assertEqual(result.speaker, "Trog")
+                self.assertEqual(result.line, "Floor has both sets of keys.")
+                first, second = model.generate.call_args_list
+                self.assertEqual(first.args[1], second.args[1])
+                self.assertIn("3 to 8 words", second.args[0])
+                self.assertNotEqual(first.args[2].seed, second.args[2].seed)
+
+    def test_rejection_reasons_and_retry_boundary(self):
+        model = Mock()
+        def generate(topic="Leg day", note=""):
+            return improvise(episode("en", 2), topic, "Suspicious", note, model,
+                             Options(lang="en"), self.cancel)
+
+        for error, topic, note in (("Situation", " ", ""), ("Situation", "x"*161, ""),
+                                   ("Grog memory", "Leg day", "x"*241)):
+            with self.assertRaisesRegex(ValueError, error):
+                generate(topic, note)
+        model.generate.assert_not_called()
+        for bad, reason in (("Grog:", "empty reply"), ("private"*24, "over 160 characters"),
+                            ("Hello.\nBye.", "multiple lines"), ("x "*25+".", "over 24 words")):
+            model.reset_mock()
+            model.generate.side_effect = ["", bad]
+            with self.assertRaisesRegex(ValueError, reason) as caught:
+                generate()
+            self.assertNotIn("private", str(caught.exception))
+            self.assertEqual(model.generate.call_count, 2)
+
+        model.reset_mock()
+        model.generate.side_effect = ValueError("Provider failed")
+        with self.assertRaisesRegex(ValueError, "Provider failed"):
+            generate()
+        model.generate.assert_called_once()
+
+        model.reset_mock()
+        def stop(*args):
+            self.cancel.set()
+            return ""
+        model.generate.side_effect = stop
+        with self.assertRaises(Discard):
+            generate()
+        model.generate.assert_called_once()
+
     def test_direction_copy_and_loops(self):
         topic = "Grog discovers that someone has stolen his identity. Trog suspects Grog."
         turns = add_line(episode("en", 1), "I'm the station's legal authority. Show your laminated permit.")

@@ -121,6 +121,35 @@ class Window(unittest.TestCase):
             self.assertIsNone(app.pending)
             self.assertFalse(self.errors)
 
+    def test_leg_day_recovery(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.show.current(2)
+        app.change_show()
+        app.moods["Grog"].set("Suspicious")
+        app.moods["Trog"].set("Sleepy")
+        app.input.set("Grog, why are we still here?")
+        app.add_btn.invoke()
+        app.paths.update(exe="fixture", model="fixture")
+        before = app.turns
+        with patch("studio.Llama.generate", side_effect=["", "x"*161]) as provider:
+            app.write_btn.invoke()
+            self.wait()
+            self.assertEqual(provider.call_count, 2)
+        self.assertEqual(app.turns, before)
+        self.assertIn("Trog", app.status.get())
+        self.assertIn("over 160 characters", app.status.get())
+        self.assertEqual(str(app.write_btn["state"]), "normal")
+        with patch("studio.Llama.generate", side_effect=["Trog:", "Because floor has keys."]):
+            app.write_btn.invoke()
+            self.wait()
+        self.assertEqual(len(app.turns), 8)
+        self.assertEqual(app.turns[-1].speaker, "Trog")
+        self.assertEqual(app.turns[-1].line, "Because floor has keys.")
+        self.assertFalse(app.clip)
+        self.assertFalse(app.listening)
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):
