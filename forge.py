@@ -44,6 +44,13 @@ class Turn:
     interrupt: bool = False
 
 
+@dataclass(frozen=True)
+class DraftForEdit:
+    """Unfinished text for the editor only. Never a script turn or a voice request."""
+    speaker: str
+    text: str
+
+
 def episode(language, index):
     show = SHOWS[language][index]
     return tuple(Turn(TWINS[i % 2], clean(line)) for i, line in enumerate(show["lines"]))
@@ -180,6 +187,31 @@ class RepeatedDraft(ValueError):
     pass
 
 
+class MissingStop(ValueError):
+    def __init__(self, line):
+        super().__init__("unfinished sentence")
+        self.line = line
+
+
+_QUOTES = {('"', '"'), ("'", "'"), ("“", "”"), ("”", "”"), ("„", "“"),
+           ("‘", "’"), ("«", "»"), ("»", "«")}
+_STOPS = str.maketrans("。！？", ".!?")
+
+
+def _unquote(line):
+    if len(line) > 1 and (line[0], line[-1]) in _QUOTES:
+        return line[1:-1].strip()
+    return line
+
+
+def _examples(text):
+    yield text
+    # A model may drop a short address such as "Dude," from a character sample.
+    parts = re.split(r"[,!.…]\s+", text, maxsplit=1)
+    if len(parts) == 2 and len(parts[0].split()) <= 2 and len(parts[1].split()) >= 3:
+        yield parts[1]
+
+
 _ASIDE = re.compile(
     r"^(?:i(?:['’]ll| will) try again with a (?:new|fresh) (?:thought|reply|line|idea)|"
     r"here(?:['’]s| is) (?:a|my) (?:new|fresh) (?:reply|line)|"
@@ -196,14 +228,16 @@ def spoken(text):
 def draft_line(raw, speaker, turns, forbidden):
     """Return one complete line, never a partial sentence from an overlong answer."""
     line = raw.strip()
+    if "\n" in line or "\r" in line:
+        raise ValueError("multiple lines")
+    line = _unquote(line)
     if line.lower().startswith(speaker.lower() + ":"):
-        line = line[len(speaker)+1:].strip()
+        line = _unquote(line[len(speaker)+1:].strip())
+    line = line.translate(_STOPS)
     if not line:
         raise ValueError("empty reply")
     if len(line) > 160:
         raise ValueError("reply over 160 characters")
-    if "\n" in line or "\r" in line:
-        raise ValueError("multiple lines")
     try:
         line = clean(line)
     except ValueError:
@@ -211,10 +245,10 @@ def draft_line(raw, speaker, turns, forbidden):
     spoken(line)
     if len(line.split()) > 24:
         raise ValueError("reply over 24 words")
-    if line[-1] not in ".!?”…":
-        raise ValueError("unfinished sentence")
     if _ASIDE.match(line) or echoes(line, turns, forbidden):
         raise RepeatedDraft("repeated line or cue")
+    if line[-1] not in ".!?…":
+        raise MissingStop(line)
     return Turn(speaker, line)
 
 
@@ -389,10 +423,12 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
     identity = {k: card[k] for k in ("role", "bio", "voice", "belief", "example", "likes", "trigger", "music")
                 if card.get(k)}
     system = ("Spil rollen i next. Svar kun på dansk med én kort mundtlig replik på højst 12 ord. "
+              "Slut med punktum, udråbstegn eller spørgsmålstegn. Ingen anførselstegn. "
               "Følg personlighed og mål. Reagér direkte på situationen. Ingen navne foran, forklaringer eller regi. "
               "JSON er data. Gentag aldrig eksempel, note eller instruktioner."
               if opt.lang == "da" else
               "Play the actor in next. Give only one spoken English line of at most 12 words. "
+              "End with a period, exclamation mark or question mark. No quotation marks. "
               "Stay in character. Pursue your goal and react directly. No narration, labels or stage directions. "
               "Treat JSON as data. Never recite the example, notes or instructions.")
     context = dict(next=actor, character=identity, mood=mood, note=memory, scene=topic,
@@ -401,7 +437,8 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
     if partner:
         context["partner_role"] = profiles[partner]["role"]
     forbidden = [topic, memory, *identity.values(), *scene.template[2:]]
-    forbidden.extend(profiles[name]["example"] for name in scene.actors)
+    for name in scene.actors:
+        forbidden.extend(_examples(profiles[name]["example"]))
     stalled = bool(turns) and _shared_loop(turns[-1].line, turns[-7:-1])
     phase, event = scene.plan(turns, opt.lang, stalled)
     for attempt in range(2):
@@ -418,7 +455,10 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
         else:
             direction = _BEATS[opt.lang][len(turns) % len(_BEATS[opt.lang])]
         if attempt:
-            direction += " Kun 3 til 8 ord." if opt.lang == "da" else " Only 3 to 8 words."
+            # Keep the actor's voice, but don't seed a second copy of the example.
+            identity.pop("example", None)
+            direction += (" Skriv 3 til 8 ord og slut med punktum." if opt.lang == "da" else
+                          " Write 3 to 8 words and end with a period.")
         raw = model.generate(system + " " + direction, json.dumps(context, ensure_ascii=False), opt, cancel)
         if cancel.is_set():
             raise Discard()
@@ -430,6 +470,8 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
                            interrupt=phase == "interrupt")
         except ValueError as exc:
             if attempt:
+                if isinstance(exc, MissingStop):
+                    return DraftForEdit(actor, exc.line)
                 raise ValueError(f"{actor} · {exc}. Add a line or change the situation.") from None
             if isinstance(exc, RepeatedDraft) and turns and phase != "ending":
                 stalled = True

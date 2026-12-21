@@ -230,6 +230,41 @@ class Window(unittest.TestCase):
         app.activate(None)
         self.assertEqual(app.turns, episode("en", 0))
 
+    def test_missing_chicken_line_two(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.activate(Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45))
+        app.paths.update(exe="fixture", model="fixture", Trog="voice")
+        app.input.set("Does the fridge know when we leave?")
+        app.add()
+        first = app.turns
+        with patch("studio.Llama.generate", return_value='Trog: "What about the chicken?"'):
+            app.write_btn.invoke()
+            self.wait()
+        self.assertEqual(app.turns[-1].line, "What about the chicken?")
+        app.undo()
+        with patch("studio.Llama.generate", return_value="I found the") as model, \
+             patch("studio.Piper.render") as voice_provider:
+            app.run_btn.invoke()
+            self.wait()
+            self.assertEqual(model.call_count, 2)
+            self.assertFalse(app.continuous)
+            self.assertEqual(app.input.get(), "I found the")
+            self.assertEqual(app.turns, first)
+            self.assertFalse(app.approved)
+            voice_provider.assert_not_called()
+        app.input.set("I found the receipt.")
+        app.add_btn.invoke()
+        self.assertEqual(app.turns[-1].speaker, "Trog")
+        self.assertEqual(app.turns[-1].line, "I found the receipt.")
+        with patch("studio.Llama.generate", return_value="Have you seen"):
+            app.write_btn.invoke()
+            app.input.set("Keep my own line.")
+            self.wait()
+        self.assertEqual(app.input.get(), "Keep my own line.")
+        self.assertEqual(len(app.turns), 2)
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):

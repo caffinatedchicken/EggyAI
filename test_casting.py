@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from casting import Library, MOODS, Scene, TEMPLATES, random_cast
-from forge import CAST, Memory, Options, Turn, direct, render, spoken
+from forge import CAST, DraftForEdit, Memory, Options, Turn, direct, render, spoken
 from test_forge import voice
 
 
@@ -131,3 +131,39 @@ class Casting(unittest.TestCase):
         turn = Turn("Brian", "Sold!", delivery="Delighted", effect="bell", interrupt=True)
         render((turn,), {"Brian": actor}, "en", self.cancel, self.cards)
         self.assertEqual(actor.render.call_args.args[0], "Sold!")
+
+    def test_dave_then_trog_quotes_and_example(self):
+        scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["en"][0], 10, 45)
+        model = Mock()
+        model.generate.side_effect = ["Does the fridge know when we leave?", "Dude, where is dinner?"]
+        first = direct(scene, self.cards, (), scene.template[1], "Sleepy", "", model,
+                       Options(lang="en"), self.cancel)
+        self.assertEqual(first.line, "Dude, where is dinner?")
+        self.assertEqual(model.generate.call_count, 2)
+        second = json.loads(model.generate.call_args.args[1])
+        self.assertNotIn("example", second["character"])
+        self.assertIn("example", self.cards["Stoner Dave"])
+        for raw in ('Trog: "Who ate my chicken?"', '“Trog: Who ate my chicken?”',
+                    "‘Who ate my chicken?’", "Who ate my chicken？", "»Who ate my chicken?«"):
+            with self.subTest(raw=raw):
+                reply = Mock()
+                reply.generate.return_value = raw
+                turn = direct(scene, self.cards, (first,), scene.template[1], "Deadpan", "",
+                              reply, Options(lang="en"), self.cancel)
+                self.assertEqual((turn.speaker, turn.line), ("Trog", "Who ate my chicken?"))
+                reply.generate.assert_called_once()
+
+    def test_missing_stop_keeps_other_guards(self):
+        scene = Scene(("Stoner Dave", "Trog"), TEMPLATES["da"][0])
+        script = (Turn("Stoner Dave", "Jeg har ikke set noget."),)
+        def generate(raw):
+            provider = Mock()
+            provider.generate.side_effect = ["Den er", raw]
+            return direct(scene, self.library.cards("da"), script, scene.template[1], "Søvnig",
+                          "", provider, Options(), self.cancel)
+        self.assertEqual(generate('Trog: ”Hvor er min mad？”').line, "Hvor er min mad?")
+        self.assertEqual(generate("Hvor er min"), DraftForEdit("Trog", "Hvor er min"))
+        for bad in ("(sukker)", 'Trog: "Dave: Nej"', "Trog:\nNej", "Jeg har ikke set noget",
+                    "x"*161, "Jeg <|im_end|>", "Trog: *griner*"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                generate(bad)

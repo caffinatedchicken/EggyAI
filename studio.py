@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
 from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast
-from forge import direct, spoken
+from forge import DraftForEdit, direct, spoken
 from jobs import Jobs
 from providers import Llama, Options, Piper, clean
 
@@ -122,7 +122,7 @@ class Studio:
         self.next.pack(fill="x", pady=(0, 4))
         row = tk.Frame(left, bg=PANEL)
         row.pack(fill="x")
-        field = entry(row, self.input)
+        field = self.line_entry = entry(row, self.input)
         field.pack(side="left", fill="x", expand=True, ipady=5)
         field.bind("<Return>", self.add)
         self.add_btn = button(row, "Add line", self.add)
@@ -647,6 +647,16 @@ class Studio:
             if value is None:
                 self.stop()
                 self.status.set(elapsed)
+            elif kind == "text" and isinstance(value, DraftForEdit):
+                self.continuous = False
+                if self.input.get():
+                    self.status.set("AI line unfinished. Your typed text was kept.")
+                else:
+                    self.input.set(value.text)
+                    self.line_entry.focus_set()
+                    self.line_entry.icursor("end")
+                    self.line_entry.xview_moveto(1)
+                    self.status.set(f"{value.speaker} · Check the ending in the editor. Edit and press Add line or clear to retry.")
             elif kind == "text":
                 again, self.continuous = self.continuous, False
                 self.refresh((*self.turns, value))
