@@ -292,6 +292,24 @@ class Window(unittest.TestCase):
             self.assertEqual(app.turns[-1].line, "Dude, that wishbone is evidence.")
             synth.assert_not_called()
 
+    def test_trog_voice_retake_pauses_without_overwriting_script(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.activate(Scene(("Trog", "World's Most Boring Man"), TEMPLATES["en"][2]))
+        app.paths.update(exe="fixture", model="fixture")
+        with patch("studio.Llama.generate", side_effect=["I prefer beige.", "My plate broke."]) as provider:
+            app.run_btn.invoke()
+            self.wait()
+            self.assertEqual(provider.call_count, 2)
+        self.assertEqual(app.turns, ())
+        self.assertIn("self-reference", app.status.get())
+        self.assertFalse(app.continuous)
+        self.assertEqual(app.input.get(), "My plate broke.")
+        app.input.set("Trog made two plates.")
+        app.add_btn.invoke()
+        self.assertEqual(app.turns[-1].line, "Trog made two plates.")
+
     def test_controls_fit(self):
         app = self.ui
         for widget in (app.stop_btn, app.voices["Grog"], app.voices["Trog"], app.play_btn):

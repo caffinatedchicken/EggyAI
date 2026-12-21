@@ -56,8 +56,8 @@ class Casting(unittest.TestCase):
 
     def test_complete_comedy_with_reviewed_audio(self):
         model = Mock()
-        lines = ["Where is my chicken?", "Dude, that depends on your definition of inside.",
-                 "Is that my dinner crunching?", "The microphone has the munchies.",
+        lines = ["Where Trog chicken?", "Dude, that depends on your definition of inside.",
+                 "That Trog dinner crunching?", "The microphone has the munchies.",
                  "Why are twelve chickens demanding payment?", "Dude, you ordered a family bucket."]
         model.generate.side_effect = lines
         turns = ()
@@ -91,6 +91,47 @@ class Casting(unittest.TestCase):
             calls = actors[name].render.call_args_list
             self.assertEqual([c.args[0] for c in calls], lines[i::2])
             self.assertEqual(calls[0].args[1].speed, self.cards[name]["speed"])
+
+    def test_porcelain_trog_keeps_his_voice_and_beige_survives(self):
+        guest = "World's Most Boring Man"
+        scene = Scene(("Trog", guest), TEMPLATES["en"][2])
+        script = (Turn("Trog", "Kettle angry."), Turn(guest, "Your glaze has a 0.03 percent variance."))
+        provider = Mock()
+        for bad in ("I dropped the plate.", "That's my glaze.", "I'm management.",
+                    "The variance is mathematically impossible to achieve in three days."):
+            provider.reset_mock()
+            provider.generate.side_effect = [bad, "Very ants? Trog bring bug spray."]
+            line = direct(scene, self.cards, script, scene.template[1], "Deadpan", "", provider,
+                          Options(lang="en"), self.cancel)
+            self.assertEqual(line.line, "Very ants? Trog bring bug spray.")
+            self.assertEqual(provider.generate.call_count, 2)
+            for call in provider.generate.call_args_list:
+                self.assertIn("third person", call.args[0])
+                self.assertIn("Never mimic", call.args[0])
+                self.assertIn("Mishear jargon", call.args[0])
+                self.assertIn("primitive", json.loads(call.args[1])["character"]["voice"])
+        provider.reset_mock()
+        beige = "Three days! I have catalogued a decade of beige."
+        provider.generate.side_effect = [beige]
+        result = direct(scene, self.cards, (*script, line), scene.template[1], "Deadpan", "", provider,
+                        Options(lang="en"), self.cancel)
+        self.assertEqual((result.speaker, result.line), (guest, beige))
+        self.assertNotIn("third person", provider.generate.call_args.args[0])
+        provider.generate.assert_called_once()
+
+    def test_danish_trog_and_manual_override(self):
+        from forge import add_line, improvise
+        script = add_line((), "Grog har spørgsmål.")
+        provider = Mock()
+        provider.generate.side_effect = ["Jeg ved alt.", "Trog ved alt."]
+        line = improvise(script, "Skole", "Gravalvorlig", "", provider, Options(), self.cancel)
+        self.assertEqual(line.line, "Trog ved alt.")
+        self.assertIn("tredje person", provider.generate.call_args.args[0])
+        provider.generate.side_effect = ["Min kop er væk.", "Jeg savner koppen."]
+        draft = direct(self.scene, self.library.cards("da"), (), "Kaffe", "Søvnig", "",
+                       provider, Options(), self.cancel)
+        self.assertTrue(draft.check_voice)
+        self.assertEqual(add_line(script, draft.text)[-1].line, "Jeg savner koppen.")
 
     def test_monologue_and_time_budget(self):
         scene = Scene(("Brian",), TEMPLATES["da"][2], 12, 10)
@@ -159,7 +200,11 @@ class Casting(unittest.TestCase):
             first, retry = model.generate.call_args_list
             self.assertEqual(first.args[1], retry.args[1])
             self.assertNotIn(cue, retry.args[1])
-            self.assertIn("first person", retry.args[0])
+            if turn.speaker == "Trog":
+                self.assertIn("third person", retry.args[0])
+                self.assertNotIn("first person", retry.args[0])
+            else:
+                self.assertIn("first person", retry.args[0])
             self.assertEqual(turn.speaker, json.loads(first.args[1])["next"])
             script += (turn,)
         self.assertEqual(script[-1].phase, "complication")
@@ -184,14 +229,14 @@ class Casting(unittest.TestCase):
         second = json.loads(model.generate.call_args.args[1])
         self.assertNotIn("example", second["character"])
         self.assertIn("example", self.cards["Stoner Dave"])
-        for raw in ('Trog: "Who ate my chicken?"', '“Trog: Who ate my chicken?”',
-                    "‘Who ate my chicken?’", "Who ate my chicken？", "»Who ate my chicken?«"):
+        for raw in ('Trog: "Who ate the chicken?"', '“Trog: Who ate the chicken?”',
+                    "‘Who ate the chicken?’", "Who ate the chicken？", "»Who ate the chicken?«"):
             with self.subTest(raw=raw):
                 reply = Mock()
                 reply.generate.return_value = raw
                 turn = direct(scene, self.cards, (first,), scene.template[1], "Deadpan", "",
                               reply, Options(lang="en"), self.cancel)
-                self.assertEqual((turn.speaker, turn.line), ("Trog", "Who ate my chicken?"))
+                self.assertEqual((turn.speaker, turn.line), ("Trog", "Who ate the chicken?"))
                 reply.generate.assert_called_once()
 
     def test_director_cuts_refrain_and_leaves_script_intact(self):
@@ -239,7 +284,7 @@ class Casting(unittest.TestCase):
             provider.generate.side_effect = ["Den er", raw]
             return direct(scene, self.library.cards("da"), script, scene.template[1], "Søvnig",
                           "", provider, Options(), self.cancel)
-        self.assertEqual(generate('Trog: ”Hvor er min mad？”').line, "Hvor er min mad?")
+        self.assertEqual(generate('Trog: ”Hvor er Trogs mad？”').line, "Hvor er Trogs mad?")
         self.assertEqual(generate("Hvor er min"), DraftForEdit("Trog", "Hvor er min"))
         for bad in ("(sukker)", 'Trog: "Dave: Nej"', "Trog:\nNej", "Jeg har ikke set noget",
                     "x"*161, "Jeg <|im_end|>", "Trog: *griner*"):

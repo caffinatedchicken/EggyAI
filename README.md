@@ -32,6 +32,8 @@ The studio recognises common English and Danish cues such as “Dave pauses” a
 
 **New character** saves a local card for the current language. Use **Profile…** in the casting window to edit a saved card or make a renamed copy of a built-in. A saved change applies when you start a new scene. Profiles live in plain text in the local SQLite database at %LOCALAPPDATA%\EggyAI\characters.sqlite. The model never writes to the library. Your notes use a separate database. A card has a default mood, rate and voice level. Live mood and Piper file selections only last for the session. Use one matching voice for the cast or pick one per actor.
 
+Trog uses short, simple speech and refers to himself in the third person. In both studio modes the model gets one retry for a Trog line over eight words or containing a recognised first-person singular pronoun. A second mismatch pauses for editing. This applies only to AI drafts for the original Trog. Misunderstanding jargon and keeping his own speaking style rely on the model following the card.
+
 This preview has five editable scenario templates. Template edits and scripts last until reset or exit. Scheduling, relationship history, news, MANTRA control and larger casts are outside this prototype.
 
 ## Classic twins

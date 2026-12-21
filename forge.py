@@ -51,6 +51,7 @@ class DraftForEdit:
     speaker: str
     text: str
     director: bool = False
+    check_voice: bool = False
 
 
 def episode(language, index):
@@ -247,7 +248,27 @@ def spoken(text, speaker=""):
     return line
 
 
-def draft_line(raw, speaker, turns, forbidden):
+class VoiceMismatch(ValueError):
+    def __init__(self, line):
+        super().__init__("outside Trog's speech style")
+        self.line = line
+
+
+_SELF_REFERENCE = {
+    "en": re.compile(r"\b(?:I|me|my|mine|myself)\b", re.I),
+    "da": re.compile(r"\b(?:jeg|mig|min|mit|mine)\b", re.I),
+}
+
+
+def _trog_direction(lang):
+    return (" Trog taler om sig selv i tredje person. Brug højst 8 enkle ord. "
+            "Hør fagord som noget fjollet, der lyder næsten ens. Efterlign aldrig den anden."
+            if lang == "da" else
+            " Trog speaks about himself in third person. Use at most 8 simple words. "
+            "Mishear jargon as silly everyday words. Never mimic the other speaker.")
+
+
+def draft_line(raw, speaker, turns, forbidden, *, lang="en"):
     """Return one complete line, never a partial sentence from an overlong answer."""
     line = raw.strip()
     if "\n" in line or "\r" in line:
@@ -271,6 +292,8 @@ def draft_line(raw, speaker, turns, forbidden):
         raise RepeatedDraft("repeated line or cue")
     if line[-1] not in ".!?…":
         raise MissingStop(line)
+    if speaker == "Trog" and (len(line.split()) > 8 or _SELF_REFERENCE[lang].search(line)):
+        raise VoiceMismatch(line)
     return Turn(speaker, line)
 
 
@@ -373,13 +396,16 @@ def improvise(turns, topic, mood, memory, model: TextProvider, opt: Options, can
                           " Say one short sentence in 3 to 8 words. End with a period.")
         # Provider, installation and timeout failures must not trigger a retry.
         prompt = json.dumps(context, ensure_ascii=False)
-        raw = model.generate(system + profile + " " + direction, prompt, opt, cancel)
+        style = _trog_direction(opt.lang) if speaker == "Trog" else ""
+        raw = model.generate(system + profile + " " + direction + style, prompt, opt, cancel)
         if cancel.is_set():
             raise Discard()
         try:
-            return draft_line(raw, speaker, turns, forbidden)
+            return draft_line(raw, speaker, turns, forbidden, lang=opt.lang)
         except ValueError as exc:
             if attempt:
+                if isinstance(exc, VoiceMismatch):
+                    return DraftForEdit(speaker, exc.line, check_voice=True)
                 if isinstance(exc, RepeatedDraft):
                     raise ValueError(f"{speaker} · AI repeated a line or cue. Change the situation or add a line.") from None
                 raise ValueError(f"{speaker} · AI retry failed ({exc}). Try AI reply or add a line.") from None
@@ -524,23 +550,28 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel):
             direction = _BEATS[opt.lang][len(turns) % len(_BEATS[opt.lang])]
         if attempt:
             if narrated:
-                direction += (" Tal i første person. Beskriv ikke bevægelser eller lyde."
-                              if opt.lang == "da" else
-                              " Speak in first person. Do not describe movements or sounds.")
+                if actor != "Trog":
+                    direction += " Tal i første person." if opt.lang == "da" else " Speak in first person."
+                direction += (" Beskriv ikke bevægelser eller lyde." if opt.lang == "da" else
+                              " Do not describe movements or sounds.")
             direction += (" Skriv 3 til 8 ord og slut med punktum." if opt.lang == "da" else
                           " Write 3 to 8 words and end with a period.")
+        if actor == "Trog":
+            direction += _trog_direction(opt.lang)
         forbidden.extend((direction, event))
         raw = model.generate(system + " " + direction, json.dumps(context, ensure_ascii=False), opt, cancel)
         if cancel.is_set():
             raise Discard()
         try:
-            turn = draft_line(raw, actor, turns, forbidden)
+            turn = draft_line(raw, actor, turns, forbidden, lang=opt.lang)
             if phase == "ending" and turn.line.rstrip('”"').endswith("?"):
                 raise ValueError("unfinished ending")
             return replace(turn, delivery=mood, phase=phase, pause_ms=550 if phase == "escalation" else 340,
                            interrupt=phase == "interrupt", redirected=stalled)
         except ValueError as exc:
             if attempt:
+                if isinstance(exc, VoiceMismatch):
+                    return DraftForEdit(actor, exc.line, check_voice=True)
                 if isinstance(exc, MissingStop):
                     return DraftForEdit(actor, exc.line)
                 if (repeated or narrated) and isinstance(exc, (RepeatedDraft, StageDirection)):

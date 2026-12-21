@@ -657,6 +657,8 @@ class Studio:
                     self.line_entry.icursor("end")
                     self.line_entry.xview_moveto(1)
                     hint = "Prewritten director suggestion" if value.director else "Check the ending"
+                    if value.check_voice:
+                        hint = "Keep it short. Use Trog for self-reference"
                     self.status.set(f"{value.speaker} · {hint}. Edit and press Add line or clear to retry.")
             elif kind == "text":
                 again, self.continuous = self.continuous, False
