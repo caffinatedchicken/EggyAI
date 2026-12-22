@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local models, speech, runtime and private memory
+*.gguf
+*.onnx
+*.onnx.json
+*.wav
+*.sqlite*
+*.exe
+*.dll
+*.zip

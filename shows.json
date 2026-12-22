@@ -1,0 +1,116 @@
+{
+  "en": [
+    {
+      "title": "Quiet thoughts",
+      "events": [
+        "The kitten starts purring through the studio speakers.",
+        "A sheep is waiting outside with a numbered ticket.",
+        "The silence alarm goes off.",
+        "The producer hands you a bill for overtime in dreams."
+      ],
+      "lines": [
+        "Trog. We need whisper.",
+        "Why Grog whisper?",
+        "Kitten in head finally asleep.",
+        "Trog put phone on silent.",
+        "Good. Now Grog try count sheep.",
+        "Wait. Kitten might chase sheep."
+      ]
+    },
+    {
+      "title": "Missing phone",
+      "events": [
+        "The traced call comes from inside your own trousers.",
+        "A third voice on the line asks for a ransom in protein powder.",
+        "The phone in the fridge answers on speaker.",
+        "The landline gets a text message."
+      ],
+      "lines": [
+        "Trog. Grog lost phone again.",
+        "What Grog calling from?",
+        "Oh. Good point. Grog use landline to call phone.",
+        "Trog stay on line.",
+        "Busy. Someone using Grog phone!",
+        "Keep him talking. Trog trace call."
+      ]
+    },
+    {
+      "title": "Leg day",
+      "events": [
+        "A robot vacuum just swallowed both sets of keys.",
+        "The gym owner is locking up with you still inside.",
+        "An old lady offers to carry both twins down the stairs.",
+        "The lift is broken and the toilet is downstairs."
+      ],
+      "lines": [
+        "Grog dropped keys after leg day.",
+        "Where keys now?",
+        "Floor. Keys live there now.",
+        "Trog can help. Trog bring spare keys.",
+        "Trog. You dropped those too.",
+        "Good. First keys no longer alone."
+      ]
+    },
+    {
+      "title": "Open mic",
+      "lines": []
+    }
+  ],
+  "da": [
+    {
+      "title": "Stille tanker",
+      "events": [
+        "Killingen begynder at spinde gennem studiets højttalere.",
+        "Et får står udenfor med et nummer til køen.",
+        "Stilhedsalarmen går i gang.",
+        "Producenten sender en regning for overtid i drømmeland."
+      ],
+      "lines": [
+        "Trog. Vi skal hviske.",
+        "Hvorfor hvisker Grog?",
+        "Killing i hoved sover endelig.",
+        "Trog sætter telefon på lydløs.",
+        "Godt. Nu vil Grog tælle får.",
+        "Vent. Så løber killing efter får."
+      ]
+    },
+    {
+      "title": "Den forsvundne telefon",
+      "events": [
+        "Opkaldet er sporet til dine egne bukser.",
+        "En tredje stemme i røret kræver løsepenge i proteinpulver.",
+        "Telefonen i køleskabet svarer på medhør.",
+        "Fastnettelefonen modtager en sms."
+      ],
+      "lines": [
+        "Trog. Grog har mistet telefon igen.",
+        "Hvad ringer Grog fra?",
+        "Nå ja. Grog ringer til mobil fra fastnet.",
+        "Trog bliver på linjen.",
+        "Optaget. Nogen bruger Grogs telefon!",
+        "Hold ham hen. Trog sporer opkaldet."
+      ]
+    },
+    {
+      "title": "Bendag",
+      "events": [
+        "En robotstøvsuger har lige slugt begge nøglebundter.",
+        "Ejeren af træningscentret låser af med jer indenfor.",
+        "En gammel dame tilbyder at bære begge tvillinger ned ad trappen.",
+        "Elevatoren er i stykker, og toilettet er nedenunder."
+      ],
+      "lines": [
+        "Grog tabte nøgler efter bendag.",
+        "Hvor er nøgler nu?",
+        "På gulv. Nøgler bor der nu.",
+        "Trog hjælper. Trog kommer med ekstranøgler.",
+        "Trog. Nu tabte du også dem.",
+        "Godt. Så er første nøgler ikke alene."
+      ]
+    },
+    {
+      "title": "Åben mikrofon",
+      "lines": []
+    }
+  ]
+}

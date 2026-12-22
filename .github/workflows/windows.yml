@@ -1,0 +1,32 @@
+name: Windows preview
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline tests
+        run: python -I -B -m unittest discover -s . -v
+      - name: Package the standalone studio
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package/EggyAI -Force | Out-Null
+          Copy-Item -Path *.py,cast.json,shows.json,Start-EggyAI.cmd,README.md,LICENSE -Destination package/EggyAI
+          Set-Location package/EggyAI
+          python -I -B -m unittest discover -s . -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EggyAI-Character-Forge-Windows
+          path: package/
+          if-no-files-found: error
