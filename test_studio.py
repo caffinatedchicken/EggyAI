@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
 import os
+import threading
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,6 +14,7 @@ from unittest.mock import patch
 
 from forge import Memory, episode
 from casting import Scene, TEMPLATES
+from characters import STARTERS
 from studio import Studio
 from test_forge import voice
 
@@ -242,8 +245,9 @@ class Window(unittest.TestCase):
             self.root.update()
         click("New character")
         editor = next(w for w in panel.winfo_children() if w.winfo_class() == "Toplevel")
-        for i, field in enumerate(w for w in all_widgets(editor) if w.winfo_class() == "Entry"):
-            field.insert(0, "Rita" if not i else f"Card field {i}")
+        next(w for w in all_widgets(editor) if w.winfo_class() == "Entry").insert(0, "Rita")
+        for field in (w for w in all_widgets(editor) if w.winfo_class() == "Text"):
+            field.insert("1.0", "Card field " + field.winfo_name())
         click("Save locally")
         self.assertIn("Rita", app.library.cards("en"))
         boxes = [w for w in all_widgets(panel) if w.winfo_class() == "TCombobox"]
@@ -281,6 +285,88 @@ class Window(unittest.TestCase):
         self.assertEqual([t.speaker for t in app.turns], ["Brian", "Brian"])
         app.activate(None)
         self.assertEqual(app.turns, episode("en", 0))
+
+    def test_profile_is_read_only_and_returns_to_studio(self):
+        sheet = self.ui.profile("Grog")
+        self.root.update()
+        self.assertEqual(sheet.actor.get(), "Grog")
+        tabs = next(w for w in sheet.winfo_children() if w.winfo_class() == "TNotebook")
+        self.assertEqual(len(tabs.tabs()), 3)
+        bio = tabs.winfo_children()[0].nametowidget("bio")
+        self.assertEqual(str(bio["state"]), "disabled")
+        sheet.destroy()
+        self.assertIsNone(self.root.grab_current())
+        self.assertFalse(self.errors)
+
+    def test_radio_host_and_generated_sheet_require_review(self):
+        app = self.ui
+        app.language.current(1)
+        app.change_language()
+        app.paths.update(exe="fixture", model="fixture")
+        panel = app.casting()
+        self.root.update()
+
+        def find(parent, kind, text=None):
+            return next(w for w in parent.winfo_children() if w.winfo_class() == kind
+                        and (text is None or w.cget("text") == text))
+
+        menu_button = next(w for row in panel.winfo_children() for w in row.winfo_children()
+                           if w.winfo_class() == "Menubutton")
+        find(menu_button, "Menu").invoke(0)
+        editor = find(panel, "Toplevel")
+        self.assertNotIn("Unit 9001", app.library.cards("en"))
+        find(editor, "Button", "Save locally").invoke()
+        self.assertIn("Unit 9001", app.library.cards("en"))
+        self.assertEqual(self.root.grab_current(), panel)
+        before = app.turns
+        find(menu_button.master, "Button", "Generate…").invoke()
+        generator = find(panel, "Toplevel")
+        find(generator, "Text").insert("1.0", "A sleepy host.")
+        raw = json.dumps(dict(name="Rita", **STARTERS["Nova Vale"]["en"]))
+        with patch("studio.Llama.generate_card", return_value=raw), patch("studio.Piper.render") as voice:
+            find(generator, "Button", "Generate draft").invoke()
+            deadline = time.monotonic() + 4
+            while generator.winfo_exists() and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(.025)
+            self.assertFalse(generator.winfo_exists(), self.errors)
+            editor = find(panel, "Toplevel")
+            self.assertNotIn("Rita", app.library.cards("en"))
+            pages = find(editor, "TNotebook").winfo_children()
+            logic = pages[1].nametowidget("logic")
+            logic.delete("1.0", "end")
+            logic.insert("1.0", "Trust the owl.")
+            find(editor, "Button", "Save locally").invoke()
+            self.assertEqual(app.library.cards("en")["Rita"]["logic"], "Trust the owl.")
+            self.assertNotIn("Rita", app.library.cards("da"))
+            self.assertEqual(before, app.turns)
+            self.assertFalse(self.errors)
+            voice.assert_not_called()
+        panel.destroy()
+
+    def test_cancel_character_generator_stops_worker(self):
+        app = self.ui
+        app.paths.update(exe="fixture", model="fixture")
+        panel = app.casting()
+        results, started, stopped = [], threading.Event(), threading.Event()
+        generator = app.generator(panel, lambda *args: results.append(args))
+        def waiting(system, prompt, options, cancel):
+            started.set()
+            if cancel.wait(3):
+                stopped.set()
+            return "{}"
+        with patch("studio.Llama.generate_card", side_effect=waiting):
+            next(w for w in generator.winfo_children() if w.winfo_class() == "Text").insert("1.0", "Natvært")
+            next(w for w in generator.winfo_children() if w.winfo_class() == "Button"
+                 and w.cget("text") == "Generate draft").invoke()
+            self.assertTrue(started.wait(1))
+            generator.destroy()
+            self.assertTrue(stopped.wait(1))
+            self.root.update()
+        self.assertFalse(results)
+        self.assertFalse(app.library.path.exists())
+        self.assertFalse(self.errors)
+        panel.destroy()
 
     def test_missing_chicken_line_two(self):
         app = self.ui

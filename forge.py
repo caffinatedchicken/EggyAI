@@ -610,11 +610,12 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
     current = topic_turns(turns, topic)
     # Keep literal examples for copy detection. Small models often recycle
     # their wording even when the subject of the scene is entirely different.
-    identity = {k: card[k] for k in ("role", "bio", "voice", "trigger") if card.get(k)}
+    core = ("role", "voice", "logic", "boundary", "goal")
+    identity = {k: card[k] for k in (*core, "bio", "trigger", "reaction") if card.get(k)}
     if "bio" in identity:
         identity["bio"] = _active_bio(identity["bio"], current)
     subject = set(_words(topic + " " + scene.template[2 + scene.actors.index(actor)]))
-    for key in ("belief", "likes", "music"):
+    for key in ("belief", "likes", "music", "appearance"):
         if card.get(key) and subject.intersection(_words(card[key])):
             identity[key] = card[key]
     system = ("Spil rollen i next. Svar kun på dansk med én kort mundtlig replik på højst 12 ord. "
@@ -631,10 +632,15 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
                    audience=partner or ("lyttere" if opt.lang == "da" else "listeners"))
     if partner:
         context["partner_role"] = profiles[partner]["role"]
+    if any(k in card for k in ("logic", "boundary", "goal", "reaction")):
+        system += (" Følg din egen logik og dine grænser. Brug reaktionseksemplet som mønster. "
+                   "Vis det i ord uden at beskrive handlinger." if opt.lang == "da" else
+                   " Follow your own logic and boundaries. Use the reaction as a pattern. "
+                   "Express it through speech without narrating actions.")
     forbidden = [topic, memory, *scene.template[2:]]
     system += _continuity(context, forbidden, current, facts, opt.lang)
     system += _relationship(context, forbidden, relationship, partner, opt.lang, len(turns) < 2)
-    forbidden.extend(card[k] for k in ("role", "bio", "voice", "belief", "likes", "trigger", "music") if card.get(k))
+    forbidden.extend(value for key, value in card.items() if key != "mood" and isinstance(value, str))
     for name in scene.actors:
         forbidden.extend(_examples(profiles[name]["example"]))
     dialogue = _dialogue_context(current)
@@ -658,7 +664,7 @@ def direct(scene, profiles, turns, topic, mood, memory, model, opt, cancel, *,
         # the phrase that both actors are recycling. Validation still sees all turns.
         recent = () if stalled else dialogue[-3:]
         if stalled:
-            context["character"] = {k: identity[k] for k in ("role", "voice")}
+            context["character"] = {k: identity[k] for k in core if k in identity}
         context.update(recent=[[t.speaker, spoken(t.line)] for t in recent], phase=phase, event=event)
         if phase == "ending":
             if dialogue and not stalled:

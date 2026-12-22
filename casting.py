@@ -17,7 +17,14 @@ MOODS = {
 
 FIELDS = {"role": "Role", "bio": "Background & personality", "voice": "Speech & vocabulary",
           "belief": "Conviction", "example": "Example line", "likes": "Interests & dislikes",
-          "trigger": "Fears, triggers & reactions", "music": "Music & opinions"}
+          "trigger": "Fears, triggers & reactions", "music": "Music & opinions",
+          "appearance": "Appearance", "goal": "Personal goal", "logic": "Personal logic",
+          "boundary": "What they never do", "reaction": "Situation and reaction"}
+REQUIRED = ("role", "bio", "voice", "belief", "example")
+
+
+def field_limit(key):
+    return 320 if key == "bio" else 160
 
 
 def actor_name(name):
@@ -32,11 +39,12 @@ def actor_name(name):
 def validate_card(data, lang):
     card = {}
     for key, label in FIELDS.items():
-        limit = 320 if key == "bio" else 160
-        if key in ("likes", "trigger", "music") and not data.get(key, "").strip():
+        limit = field_limit(key)
+        value = data.get(key, "")
+        if key not in REQUIRED and isinstance(value, str) and not value.strip():
             continue
         try:
-            card[key] = clean(data.get(key, ""), limit)
+            card[key] = clean(value, limit)
         except ValueError:
             raise ValueError(f"{label} · use plain text, 1–{limit} characters.") from None
     try:

@@ -145,6 +145,12 @@ class Llama:
         self.exe,self.model=exe,model
 
     def generate(self,system,prompt,opt,cancel):
+        return self._complete(system,prompt,opt,cancel,64,40)
+
+    def generate_card(self,system,prompt,opt,cancel):
+        return self._complete(system,prompt,opt,cancel,640,120)
+
+    def _complete(self,system,prompt,opt,cancel,tokens,timeout):
         opt.check()
         exe=local(self.exe,".exe" if os.name=="nt" else "")
         if exe.stem.lower()!="llama-completion":
@@ -160,10 +166,10 @@ class Llama:
             src.write_bytes(content.encode("utf-8"))
             cmd=[str(exe),"--offline","-m",str(model),"-ngl",str(opt.gpu_layers),
                  "-t",str(opt.threads),"-tb",str(opt.threads),"-c",str(opt.context),
-                 "-n","64","-no-cnv","--no-display-prompt","--no-escape",
+                 "-n",str(tokens),"-no-cnv","--no-display-prompt","--no-escape",
                  "--simple-io","--color","off",
                  "--no-warmup","-s",str(opt.seed),"--temp","0.55","-f",str(src)]
-            return completion(run(cmd,cancel,40,name="llama-completion"))
+            return completion(run(cmd,cancel,timeout,name="llama-completion"))
 
 
 class Piper:

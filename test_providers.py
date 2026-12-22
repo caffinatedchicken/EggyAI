@@ -34,6 +34,14 @@ class Providers(unittest.TestCase):
                 self.assertIn("--offline",argv)
                 self.assertNotIn("Fixture prompt",argv)
                 self.assertFalse(Path(argv[argv.index("-f")+1]).exists())
+                self.assertEqual(argv[argv.index("-n")+1],"64")
+                Llama(exe,model).generate_card("System","Private idea",Options(),self.cancel)
+                argv,_,timeout=stub.call_args.args
+                self.assertEqual(argv[argv.index("-n")+1],"640")
+                self.assertEqual(timeout,120)
+                self.assertIn("--offline",argv)
+                self.assertNotIn("Private idea",argv)
+                self.assertFalse(Path(argv[argv.index("-f")+1]).exists())
 
     def test_diagnostics(self):
         for msg,hint in ((b"No module named piper_tts","Piper missing"),(b"DLL load failed","DLL"),

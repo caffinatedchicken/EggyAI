@@ -16,9 +16,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import audition
+from characters import STARTERS, starter, generate_character
 from forge import (AUDIO_BATCH, CAST, MOODS, SCOPES, SHOWS, TWINS, Memory, add_line,
                    episode, improvise, next_actor, render, selection)
-from casting import CUSTOM, FIELDS, TEMPLATES, Library, Scene, random_cast, template_for_topic
+from casting import (CUSTOM, FIELDS, REQUIRED, TEMPLATES, Library, Scene,
+                     field_limit, random_cast, template_for_topic)
 from forge import DraftForEdit, direct, recent_events, spoken, topic_turns
 from jobs import Jobs
 from relationships import LEVELS, TRAITS, MAX_EVENTS, EVENT_SIZE, Relationship, Relationships
@@ -87,6 +89,10 @@ class Studio:
         root.protocol("WM_DELETE_WINDOW", self.close)
         style = ttk.Style(root)
         style.theme_use("clam")
+        style.configure("Sheet.TNotebook", background=PANEL, borderwidth=0)
+        style.configure("Sheet.TNotebook.Tab", font=(FONT, 10, "bold"), padding=(15, 7))
+        style.map("Sheet.TNotebook.Tab", background=[("selected", MINT), ("!selected", FIELD)],
+                  foreground=[("selected", INK), ("!selected", TEXT)])
         style.configure("TCombobox", padding=5, bordercolor=FIELD, arrowcolor=GOLD,
                         background=FIELD, foreground=TEXT, fieldbackground=FIELD)
         style.map("TCombobox", fieldbackground=[("readonly", FIELD)],
@@ -200,7 +206,7 @@ class Studio:
         panel.transient(self.root)
         panel.grab_set()
         cards = self.read_profiles()
-        label(panel, "01    /    CAST", MINT, 11, True).pack(fill="x")
+        label(panel, "01    /    CAST     ·     Choose Solo under Host 2 for a monologue", MINT, 10, True).pack(fill="x")
         selectors = []
         solo = "— Solo —"
         for i in range(2):
@@ -213,16 +219,19 @@ class Studio:
             selectors.append(box)
             button(row, "Profile…", lambda n=i: edit(n)).pack(side="left", padx=(8, 0))
 
-        def edit(index, new=False):
+        def saved(index, key):
+            cards.update(self.read_profiles())
+            for j, selector in enumerate(selectors):
+                selector.configure(values=([solo] if j else []) + list(cards))
+            selectors[index].set(key)
+
+        def edit(index):
             name = selectors[index].get()
-            if not new and name == solo:
-                return
-            def saved(key):
-                cards.update(self.read_profiles())
-                for j, selector in enumerate(selectors):
-                    selector.configure(values=([solo] if j else []) + list(cards))
-                selectors[index].set(key)
-            self.edit_card(panel, "" if new else name, {} if new else cards[name], saved)
+            if name != solo:
+                self.edit_card(panel, name, cards[name], lambda key: saved(index, key))
+
+        def new(suggestion="", card=None):
+            self.edit_card(panel, "", card or {}, lambda key: saved(0, key), suggestion)
 
         def shuffle():
             chosen = random_cast(cards, 1 if selectors[1].get() == solo else 2)
@@ -230,9 +239,18 @@ class Studio:
                 box.set(host)
         tools = tk.Frame(panel, bg=PANEL)
         tools.pack(fill="x", pady=4)
-        button(tools, "New character", lambda: edit(0, True), MINT).pack(side="left")
-        button(tools, "Random cast", shuffle).pack(side="left", padx=8)
-        label(tools, "Select Solo under Host 2", DIM, 9).pack(side="right")
+        button(tools, "New character", new, MINT).pack(side="left")
+        presets = tk.Menubutton(tools, text="Radio hosts ▾", bg=FIELD, fg=TEXT, padx=10, pady=6,
+                                bd=0, font=(FONT, 10, "bold"), cursor="hand2")
+        menu = tk.Menu(presets, tearoff=False, bg=FIELD, fg=TEXT)
+        presets.configure(menu=menu)
+        for host in STARTERS:
+            card = starter(host, self.lang)
+            menu.add_command(label=host + "  ·  " + card["role"],
+                             command=lambda n=host, c=card: new(n, c))
+        presets.pack(side="left", padx=8)
+        button(tools, "Generate…", lambda: self.generator(panel, new), GOLD).pack(side="left")
+        button(tools, "Random cast", shuffle).pack(side="right")
         label(panel, "02    /    SCENE DIRECTOR", GOLD, 11, True).pack(fill="x", pady=(12, 4))
         templates = (*TEMPLATES[self.lang], CUSTOM[self.lang])
         row = tk.Frame(panel, bg=PANEL)
@@ -316,26 +334,120 @@ class Studio:
         button(row, "Cancel", panel.destroy).pack(side="right", padx=8)
         return panel
 
-    def edit_card(self, parent, name, card, saved):
+    def generator(self, parent, ready):
+        panel = tk.Toplevel(parent, bg=PANEL, padx=16, pady=14)
+        panel.title("EggyAI   /   Character generator")
+        panel.transient(parent)
+        panel.grab_set()
+        jobs, lang = Jobs(), self.lang
+        timer = None
+
+        def cleanup(event):
+            if event.widget is panel:
+                jobs.cancel()
+                if timer is not None:
+                    panel.after_cancel(timer)
+                if parent.winfo_exists():
+                    parent.grab_set()
+        panel.bind("<Destroy>", cleanup)
+        label(panel, "LOCAL DRAFT    /    " + self.language.get(), MINT, 11, True).pack(fill="x")
+        label(panel, "Describe a fictional character in up to 480 characters.", DIM).pack(fill="x", pady=6)
+        idea = tk.Text(panel, width=58, height=5, bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                       font=(FONT, 11), wrap="word", padx=8, pady=8, relief="flat", undo=True)
+        idea.pack(fill="x")
+        idea.focus_set()
+        status = label(panel, "Only this idea goes to your local model. Review the sheet before saving.",
+                       DIM, wraplength=480, justify="left")
+        status.pack(fill="x", pady=10)
+
+        def check():
+            nonlocal timer
+            timer = None
+            result = jobs.poll()
+            if result is None:
+                timer = panel.after(90, check)
+                return
+            draft, detail = result
+            if draft is None:
+                idea.configure(state="normal")
+                generate.configure(state="normal")
+                status.configure(text=detail, fg=GOLD)
+                return
+            panel.destroy()
+            ready(*draft)
+
+        def start():
+            nonlocal timer
+            text = idea.get("1.0", "end-1c")
+            model = Llama(self.paths["exe"], self.paths["model"])
+            options = Options(lang=lang, seed=secrets.randbelow(2**30))
+            idea.configure(state="disabled")
+            generate.configure(state="disabled")
+            status.configure(text="Writing a character sheet locally… Cancel stops generation.", fg=MINT)
+            jobs.submit(lambda cancel: generate_character(text, model, options, cancel))
+            timer = panel.after(90, check)
+
+        generate = button(panel, "Generate draft", start, MINT)
+        generate.pack(side="right")
+        button(panel, "Cancel", panel.destroy).pack(side="right", padx=8)
+        if not self.paths["exe"] or not self.paths["model"]:
+            status.configure(text="Choose llama-completion and a GGUF under Local setup first.", fg=GOLD)
+            generate.configure(state="disabled")
+        return panel
+
+    def edit_card(self, parent, name, card, saved, suggestion=""):
         panel = tk.Toplevel(parent, bg=PANEL, padx=16, pady=14)
         panel.title("Character library   /   " + self.lang.upper())
         panel.transient(parent)
         panel.grab_set()
-        panel.bind("<Destroy>", lambda e: parent.grab_set() if e.widget == panel and parent.winfo_exists() else None)
+        if parent is not self.root:
+            panel.bind("<Destroy>", lambda e: parent.grab_set() if e.widget == panel and parent.winfo_exists() else None)
         builtin = name in CAST
-        title = "Save a copy" if builtin else "Edit character" if name else "New character"
-        label(panel, title, MINT, 14, True).pack(fill="x", pady=(0, 6))
+        preview = saved is None
+        title = ("Character sheet" if preview else "Save a copy" if builtin else "Edit character" if name else
+                 "Review character" if suggestion else "New character")
+        head = tk.Frame(panel, bg=PANEL)
+        head.pack(fill="x", pady=(0, 10))
+        label(head, title, MINT, 13, True).pack(side="left")
+        actor = panel.actor = tk.StringVar(value=name or suggestion)
+        field = entry(head, actor)
+        field.configure(width=28)
+        field.pack(side="right", ipady=4)
+        label(head, "Name *", DIM).pack(side="right", padx=8)
+        if preview or (name and not builtin):
+            field.configure(state="readonly", readonlybackground=FIELD)
+        else:
+            field.focus_set()
+            field.selection_range(0, "end")
+
+        tabs = ttk.Notebook(panel, style="Sheet.TNotebook")
+        tabs.pack(fill="both", expand=True)
+        def advance(event):
+            event.widget.tk_focusNext().focus_set()
+            return "break"
+
+        groups = (("Identity", ("role", "bio", "appearance", "goal")),
+                  ("Behaviour", ("belief", "logic", "trigger", "reaction", "boundary")),
+                  ("On air", ("voice", "example", "music", "likes")))
+        fields = {}
+        for title, keys in groups:
+            page = tk.Frame(tabs, bg=PANEL)
+            tabs.add(page, text=title)
+            for key in keys:
+                caption = FIELDS[key] + (" *" if key in REQUIRED else "")
+                label(page, caption + "   ·   " + str(field_limit(key)), DIM, 9).pack(fill="x", pady=(7, 2))
+                widget = tk.Text(page, name=key, width=64, height=4 if key == "bio" else 2,
+                                 font=(FONT, 10), bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                                 relief="flat", wrap="word", padx=7, pady=4, undo=True)
+                widget.insert("1.0", card.get(key, ""))
+                if preview:
+                    widget.configure(state="disabled")
+                else:
+                    widget.bind("<Tab>", advance)
+                widget.pack(fill="both", expand=True)
+                fields[key] = widget
+
         values = {}
-        for key, title in (("name", "Name"), *FIELDS.items()):
-            row = tk.Frame(panel, bg=PANEL)
-            row.pack(fill="x", pady=3)
-            label(row, title, DIM, width=25).pack(side="left")
-            values[key] = tk.StringVar(value=name if key == "name" else card.get(key, ""))
-            widget = entry(row, values[key])
-            widget.configure(width=47)
-            widget.pack(side="left", ipady=3)
-            if key == "name" and name and not builtin:
-                widget.configure(state="readonly", readonlybackground=FIELD)
         row = tk.Frame(panel, bg=PANEL)
         row.pack(fill="x", pady=8)
         for key, title, options, default in (
@@ -347,17 +459,29 @@ class Studio:
             values[key] = combo(row, options, lambda e: None, 14 if key == "mood" else 6)
             values[key].set(str(card.get(key, default)))
             values[key].pack(side="left", padx=8)
-        hint = "Use a new name to copy this built-in." if builtin else "The last three text fields are optional."
-        warning = label(panel, hint, DIM, 10)
+            if preview:
+                values[key].configure(state="disabled")
+        if preview:
+            button(panel, "Close", panel.destroy, MINT).pack(side="right")
+            return panel
+        hint = "Use a new name to copy this built-in." if builtin else "* Required fields across all three tabs."
+        warning = label(panel, hint, DIM, 10, wraplength=530, justify="left")
         warning.pack(fill="x", pady=6)
 
         def store():
             data = {k: v.get() for k, v in values.items()}
+            for k, widget in fields.items():
+                data[k] = " ".join(widget.get("1.0", "end-1c").split())
             try:
-                key = self.library.save(self.lang, data.pop("name"), data,
+                key = self.library.save(self.lang, actor.get(), data,
                                         editing=name if name and not builtin else None)
             except ValueError as exc:
                 warning.configure(text=str(exc), fg=GOLD)
+                for k, widget in fields.items():
+                    if str(exc).startswith(FIELDS[k] + " ·"):
+                        tabs.select(widget.master)
+                        widget.focus_set()
+                        break
                 return
             except (OSError, sqlite3.Error):
                 warning.configure(text="Could not save the local library.", fg=GOLD)
@@ -367,6 +491,7 @@ class Studio:
 
         button(panel, "Save locally", store, MINT).pack(side="right")
         button(panel, "Cancel", panel.destroy).pack(side="right", padx=8)
+        return panel
 
     def titles(self):
         return [s["title"] for s in SHOWS[self.lang]]
@@ -397,9 +522,7 @@ class Studio:
         self.voices[name].pack(side="right")
 
     def profile(self, name):
-        card = self.profiles[name]
-        messagebox.showinfo(card["role"], "\n\n".join(card[k] for k in FIELDS if k in card),
-                            parent=self.root)
+        return self.edit_card(self.root, name, self.profiles[name], None)
 
     def save(self, name, forget=False):
         value = "" if forget else self.notes[name].get()
