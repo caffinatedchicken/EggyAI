@@ -56,7 +56,7 @@ ear = WhisperModel("small", device="cpu", compute_type="int8"); parts = []; tota
 clean = lambda s: re.sub(r"[^a-zæøå0-9 ]", "", s.lower())
 for s in LINES:
     t = time.time(); w = np.asarray(go(s), dtype=np.float32); used += time.time() - t; total += len(w) / sr
-    sf.write("l.wav", w, sr); heard = " ".join(x.text for x in ear.transcribe("l.wav", language="da")[0])
+    sf.write("l.wav", w, sr); heard = " ".join(x.text for x in ear.transcribe(__import__("librosa").load("l.wav", sr=16000)[0], language="da")[0])
     print(f"RESULT {who} match {difflib.SequenceMatcher(None, clean(s), clean(heard)).ratio():.2f} | {heard}", flush=True)
     parts += [w, np.zeros(int(sr * .8), np.float32)]
 print(f"RESULT {who} speech {total:.1f}s made in {used:.0f}s = {used/total:.1f}x, rate {sr}")

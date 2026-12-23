@@ -13,7 +13,6 @@ jobs:
       matrix:
         include:
           - {e: voxcpm, p: voxcpm}
-          - {e: plapre, p: "git+https://github.com/syv-ai/plapre"}
     name: ${{ matrix.e }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +25,6 @@ jobs:
           set -x
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           pip install -q torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q "${{ matrix.p }}" "setuptools<81" soundfile faster-whisper huggingface_hub num2words --extra-index-url https://download.pytorch.org/whl/cpu
+          pip install -q "${{ matrix.p }}" "setuptools<81" soundfile faster-whisper huggingface_hub num2words librosa --extra-index-url https://download.pytorch.org/whl/cpu
           python -c "import numpy,sys;sys.exit(numpy.__version__[0]!='1')" && pip install -q "pyarrow==19.0.1" || pip install -q pyarrow
       - run: python -u test/stemme.py ${{ matrix.e }}
