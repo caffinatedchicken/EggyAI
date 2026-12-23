@@ -18,6 +18,6 @@ jobs:
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -q chatterbox-tts "setuptools<81" datasets soundfile faster-whisper librosa huggingface_hub --extra-index-url https://download.pytorch.org/whl/cpu
+          pip install -q chatterbox-tts "setuptools<81" "datasets==3.6.0" "pyarrow==19.0.1" soundfile faster-whisper librosa huggingface_hub --extra-index-url https://download.pytorch.org/whl/cpu
           pip list 2>/dev/null | grep -iE "chatterbox|torch|transformers|numpy"
       - run: python -u test/pizza.py
