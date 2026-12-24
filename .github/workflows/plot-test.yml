@@ -5,13 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  plot:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        m: ["qwen3.5:4b", "qwen3.5:9b"]
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,9 +18,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test ./... && go build -o eggy .
+      - run: go test ./... && mkdir try && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o try/EggyAI.exe .
       - run: |
-          curl -fsSL https://ollama.com/install.sh | sh
-          sleep 3; ollama pull ${{ matrix.m }} > /dev/null 2>&1; ollama list
-          ./eggy -stille & sleep 2
-          python3 .github/round.py
+          set -euo pipefail
+          u=http://127.0.0.1:3691
+          up() { for i in $(seq 20); do curl -sf $u/api/state >/dev/null && return; sleep 1; done; return 1; }
+          p() { curl -sf -H "X-Eggy: 1" -H "Origin: $u" -d "$2" $u/api/$1; }
+          try/EggyAI.exe -stille & up
+          p minde '{"what":"sofa af pizza","who":["Throg"],"on":true}'
+          p figur '{"text":"navn: Con\nhvem: en, Windows ikke kan lide"}'
+          curl -s $u/api/hjerne
+          taskkill //F //IM EggyAI.exe; sleep 1
+          try/EggyAI.exe -stille & up
+          curl -sf $u/api/state | python -c "import json,sys;d=json.load(sys.stdin);print('OUT',len(d['figures']),len(d['state']['scripts']),d['state']['memories'][0]['what'])"
+          taskkill //F //IM EggyAI.exe
