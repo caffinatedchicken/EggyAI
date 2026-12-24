@@ -1,0 +1,14 @@
+titel: Koppen
+hvem: Grog, Igor
+
+IGOR (rolig): Teen er serveret, Mester.
+GROG (bange): Den så lille.
+IGOR (hvisker): Den har overlevet tre krige, Mester.
+GROG (bange): Den ikke have overlevet Grog.
+[pause 2]
+IGOR (rolig): Igor holder den. Mester drikker.
+[lyd: en meget forsigtig slurk]
+GROG (glad): Grog gøre det! Grog ikke ødelægge!
+[lyd: et bord knækker]
+GROG (ked): ... Kop okay?
+IGOR (stolt): Koppen har det fint, Mester.

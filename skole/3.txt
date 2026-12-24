@@ -1,0 +1,14 @@
+titel: Trappen
+hvem: Evil Grog, Grog, Throg
+
+EVIL GROG (hån): Godaften. Jeg har overtaget denne station.
+GROG (bange): Hvem dig?
+EVIL GROG (rolig): Jeg er dig. Blot med et ordforråd.
+THROG (hvisker): Ham spise salat, Grog. Med vilje.
+EVIL GROG (stolt): I kan ikke stoppe mig. Jeg går nu ovenpå til senderen.
+[pause 3]
+GROG (forvirret): Hvorfor ham stå stille?
+EVIL GROG (sur): Der er trin.
+[pause 2]
+GROG (rolig): Grog bære dig?
+EVIL GROG (ked): ... Fortæl det ikke til nogen.

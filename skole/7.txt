@@ -1,0 +1,11 @@
+titel: En ny lampe
+hvem: Brian, Evil Grog
+
+BRIAN (rolig): Trafikken. Der var ingen på vejen i dag. Det var der heller ikke i går.
+EVIL GROG (hån): Lyttere. Dette er jeres nye hersker. Sluk jeres-
+BRIAN (rolig): Der er kommet en ny lampe ved svinget.
+EVIL GROG (sur): Jeg er ved at true dem.
+BRIAN (rolig): Den er gul.
+[pause 2]
+EVIL GROG (forvirret): Hvor gul?
+BRIAN (glad): Det er der aldrig nogen, der har spurgt om før.

@@ -27,9 +27,21 @@ KOKKEN (hvisker): ... Tirsdag.
 
 func moodList() string { return strings.Join(moods, ", ") }
 
-func buildPrompt(figs []Figure, mem []Memory, example, idea string, lines int) (system, user string) {
+func buildPrompt(figs []Figure, mem []Memory, examples []string, idea string, lines int) (system, user string) {
 	var b strings.Builder
-	b.WriteString("Du skriver korte, sjove scener på dansk til en fjollet radiostation. Folk taler, som mennesker taler: korte replikker, halve sætninger, afbrydelser og pauser. Det sjove kommer af, hvem de er, ikke af vittigheder. Lad gerne scenen vende til sidst, så den bliver lidt rørende eller helt gal.\n\n")
+	b.WriteString(`Du skriver korte, sjove scener på dansk til en fjollet radiostation.
+
+SÅDAN BLIVER DET SJOVT
+- Ingen ved, at de er sjove. De mener det alvorligt.
+- Korte replikker. Helst under ti ord.
+- Hver person har én ting, han ikke kan. Lad den ødelægge det for ham.
+- Byg på det, der lige blev sagt. Skift ikke emne.
+- En pause lige efter noget dumt er sjovere end en forklaring. Forklar aldrig en joke.
+- Højst to lyde i hele scenen, og kun almindelige ting, man kan høre.
+- Slut med en kort replik, der vender det hele: lidt rørende eller helt gal.
+- Skriv almindeligt, rigtigt dansk. Find ikke på ord.
+
+`)
 	b.WriteString("Regler: Kun de personer, der står herunder, må tale. Brug deres navne præcis, som de er skrevet. Ingen rigtige, levende mennesker. Skriv dansk.\n\nPERSONER\n")
 	for _, f := range figs {
 		b.WriteString(strings.TrimSpace(f.Text) + "\n\n")
@@ -45,8 +57,12 @@ func buildPrompt(figs []Figure, mem []Memory, example, idea string, lines int) (
 		}
 		b.WriteString("\n")
 	}
-	if example != "" {
-		b.WriteString("EN SCENE, DER VAR GOD. Ram samme tone, men find på noget nyt:\n" + example + "\n\n")
+	if len(examples) > 0 {
+		b.WriteString("SCENER, DER VAR GODE. Lær rytmen og tonen af dem. Brug ikke deres emner, ting eller replikker igen:\n")
+		for _, x := range examples {
+			b.WriteString("---\n" + x + "\n")
+		}
+		b.WriteString("---\n\n")
 	}
 	fmt.Fprintf(&b, "FORM\n"+format, moodList())
 	user = fmt.Sprintf("Skriv en scene på cirka %d linjer. Idéen er:\n%s", lines, idea)
@@ -60,6 +76,8 @@ func memoryPrompt(text string, names []string) (string, string) {
 }
 
 var (
+	reNoise = regexp.MustCompile(`(?im)^\s*\**(?:lyd|lyden|lydeffekt)\**\s*(?:\([^)]*\))?\s*:\s*(.+?)\s*$`)
+	reDash  = regexp.MustCompile(`(?m)([\p{L}\d])\s*(?:\.{3}\s*)?[-–—]+[ \t]*$`)
 	reThink = regexp.MustCompile(`(?s)<think>.*?(?:</think>|$)`)
 	reFence = regexp.MustCompile("(?m)^\\s*```.*$")
 	reLine  = regexp.MustCompile(`^\s*\**\s*([\p{L}\d][\p{L}\d .'-]{0,40}?)\s*\**\s*(?:[\(\[]\s*([^\)\]]{1,40}?)\s*[\)\]])?\s*\**\s*:\s*\**\s*(.+?)\s*$`)
@@ -72,6 +90,8 @@ var (
 func clean(raw string, names []string) string {
 	raw = reFence.ReplaceAllString(reThink.ReplaceAllString(raw, ""), "")
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = reNoise.ReplaceAllString(raw, "[lyd: $1]")
+	raw = reDash.ReplaceAllString(raw, "$1-")
 	var out []string
 	for _, l := range strings.Split(raw, "\n") {
 		if strings.TrimSpace(l) == "" {

@@ -134,7 +134,7 @@ func (a *App) write(w http.ResponseWriter, r *http.Request, q request) {
 			}
 		}
 	}
-	example := teach(a.s.Scripts, names)
+	examples := teach(a.s.Scripts, names, 2)
 	a.save()
 	a.mu.Unlock()
 	if q.Lines < 4 || q.Lines > 40 {
@@ -143,11 +143,11 @@ func (a *App) write(w http.ResponseWriter, r *http.Request, q request) {
 	if strings.TrimSpace(q.Idea) == "" {
 		q.Idea = "Find selv på noget. Noget helt almindeligt går galt."
 	}
-	system, user := buildPrompt(figs, mem, example, q.Idea, q.Lines)
+	system, user := buildPrompt(figs, mem, examples, q.Idea, q.Lines)
 	if strings.TrimSpace(q.Change) != "" && strings.TrimSpace(q.Text) != "" {
 		user = "Her er en scene:\n\n" + q.Text + "\n\nSkriv hele scenen igen med denne rettelse, og lad resten være, som det er:\n" + q.Change
 	}
-	raw, e := b.ask(r.Context(), model, system, user, 0.85, func(s string) { say("piece", s) })
+	raw, e := b.ask(r.Context(), model, system, user, 0.8, func(s string) { say("piece", s) })
 	if e != nil {
 		say("error", e.Error())
 		return
@@ -227,7 +227,7 @@ func (a *App) act(r *http.Request, what string, q request) (any, error) {
 		}
 		for i := range a.s.Scripts {
 			if s := &a.s.Scripts[i]; q.ID != 0 && s.ID == q.ID {
-				s.Title, s.Idea, s.Who, s.Text = t, q.Idea, q.Who, q.Text
+				s.Title, s.Idea, s.Who, s.Text, s.School = t, q.Idea, q.Who, q.Text, false
 				return map[string]any{"ok": "Gemt.", "id": s.ID}, a.save()
 			}
 		}
@@ -364,7 +364,12 @@ func main() {
 	}
 	a := &App{dir: dataDir(), s: State{Scripts: []Script{}, Memories: []Memory{}}}
 	if e = putDefaults(a.dir); e == nil {
-		e = readJSON(a.file(), &a.s)
+		if _, no := os.Stat(a.file()); os.IsNotExist(no) {
+			school(&a.s)
+			e = a.save()
+		} else {
+			e = readJSON(a.file(), &a.s)
+		}
 	}
 	if e != nil {
 		fmt.Println("Samlingen kunne ikke læses, og den bliver ikke rørt:", a.file(), "\n", e)

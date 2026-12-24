@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed figurer/*.txt
+//go:embed figurer/*.txt skole/*.txt
 var defaults embed.FS
 
 // Figure is one character. It lives in an ordinary text file, so it can be
@@ -25,13 +26,14 @@ type Figure struct {
 }
 
 type Script struct {
-	ID    int       `json:"id"`
-	Title string    `json:"title"`
-	Idea  string    `json:"idea"`
-	Who   []string  `json:"who"`
-	Text  string    `json:"text"`
-	Good  bool      `json:"good"`
-	At    time.Time `json:"at"`
+	ID     int       `json:"id"`
+	Title  string    `json:"title"`
+	Idea   string    `json:"idea"`
+	Who    []string  `json:"who"`
+	Text   string    `json:"text"`
+	Good   bool      `json:"good"`
+	School bool      `json:"school,omitempty"` // came with the program
+	At     time.Time `json:"at"`
 }
 
 // Memory is something that happened. Only those who were there may mention it.
@@ -193,19 +195,60 @@ func recall(ms []Memory, who []string, limit int) []Memory {
 	return out
 }
 
-// teach finds the newest script the user has called good that has most of these characters.
-func teach(ss []Script, who []string) string {
-	best, score := "", 0
+// school gives a new collection some scenes written by hand, so the brain has
+// something to learn from on the first day. The user can delete them.
+func school(s *State) {
+	es, _ := defaults.ReadDir("skole")
+	for _, f := range es {
+		b, _ := defaults.ReadFile("skole/" + f.Name())
+		head, text, _ := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n")
+		x := Script{ID: s.id(), Good: true, School: true, Text: strings.TrimSpace(text), At: time.Now()}
+		for _, l := range strings.Split(head, "\n") {
+			k, v, _ := strings.Cut(l, ":")
+			if k == "titel" {
+				x.Title = strings.TrimSpace(v)
+			} else if k == "hvem" {
+				for _, w := range strings.Split(v, ",") {
+					x.Who = append(x.Who, strings.TrimSpace(w))
+				}
+			}
+		}
+		s.Scripts = append(s.Scripts, x)
+	}
+}
+
+// teach picks scenes the user has called good, for the brain to learn the tone
+// from. The user's own come before those that came with the program, and those
+// with the same characters before others. Among equals it is a throw of dice,
+// so that the brain does not learn one scene by heart.
+func teach(ss []Script, who []string, limit int) []string {
+	var good []Script
 	for _, s := range ss {
-		if n := shares(s.Who, who); s.Good && n > 0 && n >= score {
-			best, score = s.Text, n
+		if s.Good {
+			good = append(good, s)
 		}
 	}
-	if r := []rune(best); len(r) > 1400 {
-		best = string(r[:1400])
-		if i := strings.LastIndex(best, "\n"); i > 0 {
-			best = best[:i]
+	rand.Shuffle(len(good), func(i, j int) { good[i], good[j] = good[j], good[i] })
+	rank := func(s Script) int {
+		n := 2 * shares(s.Who, who)
+		if n > 0 && !s.School {
+			n += 3
+		}
+		return n
+	}
+	sort.SliceStable(good, func(i, j int) bool { return rank(good[i]) > rank(good[j]) })
+	out := []string{}
+	for _, s := range good {
+		t := s.Text
+		if r := []rune(t); len(r) > 1200 {
+			t = string(r[:1200])
+			if i := strings.LastIndex(t, "\n"); i > 0 {
+				t = t[:i]
+			}
+		}
+		if out = append(out, t); len(out) == limit {
+			break
 		}
 	}
-	return best
+	return out
 }

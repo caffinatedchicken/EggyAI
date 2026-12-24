@@ -61,6 +61,36 @@ func TestClean(t *testing.T) {
 	}
 }
 
+func TestSchool(t *testing.T) {
+	var s State
+	school(&s)
+	a := app(t)
+	if len(s.Scripts) != 7 {
+		t.Fatal(len(s.Scripts))
+	}
+	for _, x := range s.Scripts {
+		_, names := a.cast(x.Who)
+		n, odd := check(x.Text, names)
+		if len(names) != len(x.Who) || n < 6 || len(odd) > 0 || clean(x.Text, names) != x.Text {
+			t.Error(x.Title, names, n, odd)
+		}
+	}
+	s.Scripts = append(s.Scripts, Script{Who: []string{"Grog"}, Text: "MIN EGEN", Good: true})
+	if got := teach(s.Scripts, []string{"Grog", "Throg"}, 2); len(got) != 2 || got[0] != "MIN EGEN" {
+		t.Error("the user's own scene must come first", got)
+	}
+	if got := teach(s.Scripts, []string{"Helt ny"}, 2); len(got) != 2 {
+		t.Error("a new character learns the tone too")
+	}
+}
+
+func TestNoises(t *testing.T) {
+	got := clean("LYDEN: En kasse falder.\nGROG (sur): Hvad er -\nGROG (sur): Det er okay ...\nGROG (sur): Grog-...-", []string{"Grog"})
+	if !strings.HasPrefix(got, "[lyd: En kasse falder.]\nGROG (sur): Hvad er-\nGROG (sur): Det er okay ...\n") {
+		t.Fatal(got)
+	}
+}
+
 func TestRecallOnlyThoseWhoWereThere(t *testing.T) {
 	now := time.Now()
 	ms := []Memory{{ID: 1, What: "a", Who: []string{"Brian"}, Open: true}, {ID: 2, What: "b", Who: []string{"Grog"}, At: now}, {ID: 3, What: "c", Who: []string{"Grog", "Throg"}, Open: true, Used: 9}, {ID: 4, What: "d", Who: []string{"Evil Grog"}, Open: true}, {ID: 5, Who: []string{"Grog"}, Used: 3, At: now}}

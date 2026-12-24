@@ -18,4 +18,4 @@ m=post("husk",{"who":two,"text":a}); show("mem",m)
 post("minde",{"what":"Grog har bestilt 100 pizzaer, og de står stadig i studiet","who":two,"on":True})
 three=["Grog","Brian","Nørden"]
 b=write(who=three,idea="Der bliver spillet en plade med Pantera",lines=12,memory=True); show("B",b); show("Bcheck",post("tjek",{"who":three,"text":b}))
-c=write(who=two,text=a,change="Gør Throg sur i starten, men lad dem blive gode venner igen til sidst",lines=12,memory=False); show("C",c); show("Ccheck",post("tjek",{"who":two,"text":c}))
+c=write(who=["Throg","Evil Grog"],idea="Der er kun én stol tilbage i studiet",lines=12,memory=True); show("C",c); show("Ccheck",post("tjek",{"who":["Throg","Evil Grog"],"text":c}))
