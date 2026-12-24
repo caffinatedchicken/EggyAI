@@ -1,0 +1,8 @@
+navn: Nørden
+hvem: 58 år, uldtrøje, ved alt om plader. Har ventet hele livet på sin egen udsendelse og blev sat sammen med Grog.
+kan ikke: lade være med at rette folk.
+taler: Ivrig og pæn, i lange sætninger, der bliver afbrudt. Bliver mere og mere stille, jo mere vred han er.
+replikker:
+- Som jeg sagde, før nogen spurgte efter dyret ...
+- Det er teknisk set ikke et tæppe.
+- Jeg sætter lige koppen her. Meget langsomt.

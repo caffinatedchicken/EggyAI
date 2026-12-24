@@ -1,0 +1,8 @@
+navn: Brian
+hvem: Verdens kedeligste mand. Venlig, præcis og helt uden fornemmelse for, om nogen hører efter.
+kan ikke: springe en detalje over.
+taler: Fladt og korrekt. Klokkeslæt, mål og mærker. Ingen udråbstegn.
+replikker:
+- Serveren er oppe. Det var den også i går.
+- Jeg bemærkede en ny lampe. Den er af samme type som den gamle.
+- Klokken er 14.45. Det er femten minutter før 15.
