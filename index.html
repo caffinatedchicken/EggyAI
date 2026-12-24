@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EggyAI</title>
+<style>
+:root{--bg:#17150f;--card:#221f17;--line:#3e392b;--ink:#f0eada;--dim:#aea690;--hot:#f0a13c;--bad:#f08a72;--good:#8cc58b;--on:#17150f}
+@media(prefers-color-scheme:light){:root{--bg:#f4efe2;--card:#fffdf7;--line:#d8cfb8;--ink:#2a2619;--dim:#6a624c;--hot:#9a5200;--bad:#ae3420;--good:#2d6f35;--on:#fff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px 18px 80px}header{display:flex;justify-content:space-between;gap:14px;align-items:baseline;flex-wrap:wrap;margin-bottom:18px}
+h1{margin:0;font-size:28px}h2{margin:0 0 10px;font-size:19px}#brain{color:var(--dim)}#brain.bad{color:var(--bad)}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px}@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}.grid section{margin:0}
+textarea,input[type=text],select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px}textarea{resize:vertical;display:block}
+::placeholder{color:var(--dim);opacity:1}#text{font-family:Consolas,ui-monospace,monospace;font-size:16px;min-height:430px}
+button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer}button:hover{border-color:var(--hot)}button:disabled{opacity:.5;cursor:default}
+button.go{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:600}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}.row input[type=text],.row select{flex:1 1 180px;width:auto;min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.chips label{border:1px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer}.chips input{position:absolute;opacity:0}
+.chips label:has(:checked){background:var(--hot);border-color:var(--hot);color:var(--on)}.chips label:has(:focus-visible){outline:3px solid var(--hot);outline-offset:2px}
+label.t{display:block;margin:14px 0 4px}small,.dim{color:var(--dim);font-size:15px}.bad{color:var(--bad)}.good{color:var(--good)}
+ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--line);padding:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}li>div{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}li small{display:block}li button{padding:4px 10px;font-size:15px}
+#check{margin:10px 0 0}#sug li{align-items:flex-start}#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;max-width:92vw}#msg:empty{display:none}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><h1>Plotteriet</h1><div id="brain" role="status">Leder efter en hjerne …</div></header>
+<div class="grid">
+<section><h2>Smid noget ind</h2>
+<textarea id="idea" rows="4" aria-label="Idé" placeholder="100 pizzaer, Grog kan kun tælle til 15, ingen har penge"></textarea>
+<div class="chips" id="cast" role="group" aria-label="Hvem er med"></div>
+<div class="row"><select id="lines" aria-label="Længde"><option value="8">Kort</option><option value="14" selected>Mellem</option><option value="24">Lang</option></select><select id="model" aria-label="Hjerne"></select></div>
+<div class="row"><label><input type="checkbox" id="mem" checked> De må huske, hvad der er sket før</label></div>
+<div class="row"><button class="go" id="write">Skriv en scene</button><button id="dice">Overrask mig</button><button id="stop" hidden>Stop</button></div>
+<label class="t" for="change">Ret i den, der står der</label><div class="row" style="margin-top:0"><input type="text" id="change" placeholder="gør Throg mere sur, og lad det ende godt" autocomplete="off"><button id="fix">Ret</button></div>
+</section>
+<section><h2>Manuskript</h2><textarea id="text" aria-label="Manuskript" spellcheck="false" placeholder="GROG (forvirret): Der være femten pizza.
+[pause 2]
+THROG (stolt): Det hedder femogfyrre-femten."></textarea>
+<p id="check" class="dim"></p>
+<div class="row"><input type="text" id="title" aria-label="Titel" placeholder="Hvad hedder den?" autocomplete="off"><button class="go" id="save">Læg i samlingen</button></div>
+<div id="sugbox" hidden><label class="t">Skal de huske noget af det her?</label><ul id="sug"></ul></div></section></div>
+<div style="height:16px"></div>
+<section><h2>Samlingen</h2><p class="dim" style="margin:0 0 10px">Hjernen lærer tonen af dem, der er mærket som gode, og dine egne tæller mest.</p><ul id="scripts"></ul></section>
+<section><h2>Det er sket</h2><ul id="mems"></ul><div class="row"><input type="text" id="what" aria-label="Hvad skete der" placeholder="Throg har bygget en sofa af pizzaer" autocomplete="off"><button id="addmem">Husk det</button></div><small>Gælder dem, der er valgt øverst. Kun de, der var der, kan finde på at nævne det.</small></section>
+<section><h2>Holdet</h2><ul id="figs"></ul><div class="row"><button id="newfig">Ny figur</button></div>
+<div id="figbox" hidden><label class="t" for="figtext">Skriv, hvem det er. Replikkerne betyder mest.</label><textarea id="figtext" rows="13"></textarea><div class="row"><button class="go" id="savefig">Sæt på holdet</button><button id="closefig">Luk</button></div></div></section>
+<section><h2>Hjernen</h2><p class="dim" style="margin:0">Finder selv Ollama og LM Studio på denne computer. Bor den et andet sted, så skriv adressen.</p><div class="row"><input type="text" id="addr" aria-label="Hjernens adresse" placeholder="http://127.0.0.1:11434" autocomplete="off"><button id="saveaddr">Gem</button><button id="look">Led igen</button></div><p class="dim" id="folder"></p></section>
+</main><div id="msg" role="status"></div>
+<script>
+const $=q=>document.querySelector(q),el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e},btn=(t,f,l)=>{const b=el('button',t);b.onclick=f;if(l)b.setAttribute('aria-label',l);return b};
+let S={scripts:[],memories:[]},F=[],id=0,ctl=null,figfile='',tm,dirty=false;
+const toast=t=>{$('#msg').textContent=t;clearTimeout(tm);tm=setTimeout(()=>$('#msg').textContent='',6000)};
+const H={'X-Eggy':'1','Content-Type':'application/json'};
+async function act(w,d={},quiet){try{const r=await(await fetch('/api/'+w,{method:'POST',headers:H,body:JSON.stringify(d)})).json();if(r.error){toast(r.error);return null}if(r.ok&&!quiet)toast(r.ok);return r}catch{toast('Plotteriet svarer ikke. Er vinduet lukket?');return null}}
+const who=()=>[...document.querySelectorAll('#cast input:checked')].map(x=>x.value);
+const pick=n=>document.querySelectorAll('#cast input').forEach(x=>x.checked=n.some(y=>y.toLowerCase()==x.value.toLowerCase()));
+async function load(){const j=await(await fetch('/api/state')).json(),old=who();S=j.state;F=j.figures;S.scripts=S.scripts||[];S.memories=S.memories||[];
+ $('#cast').replaceChildren(...F.map(f=>{const l=el('label',f.name),i=el('input');i.type='checkbox';i.value=f.name;i.onchange=check;l.prepend(i);return l}));pick(old.length?old:['Grog','Throg']);
+ $('#folder').textContent='Alt ligger som almindelige filer i '+j.folder;$('#addr').value=S.address||'';
+ const day=t=>new Date(t).toLocaleDateString('da-DK',{day:'numeric',month:'long'});
+ $('#scripts').replaceChildren(...S.scripts.slice().sort((a,b)=>b.good-a.good||b.id-a.id).map(s=>{const li=el('li'),d=el('div',s.title);d.append(el('small',(s.who||[]).join(', ')+', '+day(s.at)+(s.school?'. Fra skolen':'')+(s.good?'. Den var god':'')));li.append(d,btn('Åbn',()=>{if(dirty&&!confirm('Det, der står i manuskriptet, er ikke gemt. Åbn alligevel?'))return;id=s.id;$('#text').value=s.text;$('#title').value=s.title;$('#idea').value=s.idea;pick(s.who||[]);dirty=false;check();$('#text').scrollIntoView({block:'center'})},'Åbn '+s.title),btn(s.good?'Alligevel ikke':'Den var god',async()=>{await act('god',{id:s.id,on:!s.good});load()}),btn('Slet',async()=>{if(confirm('Slet "'+s.title+'"?')){await act('slet',{id:s.id});if(id==s.id)id=0;load()}},'Slet '+s.title));return li}));
+ if(!S.scripts.length)$('#scripts').append(el('li','Tom endnu. Hjernen lærer af dem, du kalder gode.','dim'));
+ $('#mems').replaceChildren(...S.memories.slice().sort((a,b)=>b.open-a.open||b.id-a.id).map(m=>{const li=el('li'),d=el('div',m.what);d.append(el('small',(m.who||[]).join(', ')+(m.open?'. Ikke løst endnu':'. Overstået')));li.append(d,btn(m.open?'Overstået':'Tag op igen',async()=>{await act('luk',{id:m.id,on:!m.open});load()}),btn('Glem',async()=>{await act('slet',{id:m.id});load()},'Glem: '+m.what));return li}));
+ if(!S.memories.length)$('#mems').append(el('li','Der er ikke sket noget endnu.','dim'));
+ $('#figs').replaceChildren(...F.map(f=>{const li=el('li'),d=el('div',f.name),h=f.text.match(/^\s*hvem\s*:\s*(.+)$/im);if(h)d.append(el('small',h[1]));li.append(d,btn('Ret',()=>edit(f.file,f.text),'Ret '+f.name),btn('Fyr',async()=>{if(confirm('Fyr '+f.name+'? Filen bliver slettet.')){await act('fyr',{file:f.file});load()}},'Fyr '+f.name));return li}));check()}
+async function brain(){const b=$('#brain');b.className='';b.textContent='Leder efter en hjerne …';try{const j=await(await fetch('/api/hjerne')).json();if(j.error){b.textContent=j.error;b.className='bad';$('#model').replaceChildren(el('option','Ingen hjerne'));return}
+ $('#model').replaceChildren(...(j.models||[]).map(m=>{const o=el('option',m);o.value=m;return o}));$('#model').value=j.model;b.textContent='Hjernen er tændt: '+(j.ollama?'Ollama':'LM Studio')}catch{b.textContent='Plotteriet svarer ikke.';b.className='bad'}}
+let ct;function check(){clearTimeout(ct);ct=setTimeout(async()=>{const t=$('#text').value;if(!t.trim()){$('#check').textContent='';return}const r=await act('tjek',{text:t,who:who()},true);if(!r)return;$('#check').textContent=r.odd.length?r.odd.slice(0,3).join('. ')+(r.odd.length>3?' og '+(r.odd.length-3)+' til':'')+'.':r.lines+' replikker, klar til stemmer.';$('#check').className=r.odd.length?'bad':'good'},350)}
+async function write(change){const T=$('#text');if(!change&&dirty&&T.value.trim()&&!confirm('Det, der står i manuskriptet, er ikke gemt. Skriv en ny alligevel?'))return;
+ const before=T.value;ctl=new AbortController;['#write','#dice','#fix','#save'].forEach(q=>$(q).disabled=true);$('#stop').hidden=false;$('#sugbox').hidden=true;T.readOnly=true;const t0=Date.now(),tick=setInterval(()=>{$('#check').className='dim';$('#check').textContent='Skriver … '+Math.round((Date.now()-t0)/1000)+' sek.'},500);
+ let raw='',done=null,err='';try{const r=await fetch('/api/skriv',{method:'POST',headers:H,signal:ctl.signal,body:JSON.stringify({who:who(),idea:$('#idea').value,lines:+$('#lines').value,model:$('#model').value,memory:$('#mem').checked,change:change||'',text:change?before:''})});
+ const rd=r.body.getReader(),dec=new TextDecoder;let buf='';for(;;){const{value,done:d}=await rd.read();if(d)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i);buf=buf.slice(i+1);if(!l)continue;const j=JSON.parse(l);if(j.piece){raw+=j.piece;T.value=raw.replace(/<think>[\s\S]*?(<\/think>|$)/g,'').trimStart();T.scrollTop=T.scrollHeight}if(j.text)done=j.text;if(j.error)err=j.error}}}catch(e){err=e.name=='AbortError'?'Stoppet.':'Forbindelsen røg.'}
+ clearInterval(tick);if(done!=null){T.value=done;dirty=true;if(!change){id=0;$('#title').value=''}}else{if(!raw.trim()||change)T.value=before;else dirty=true;toast(err||'Der kom ikke noget.')}
+ T.readOnly=false;$('#stop').hidden=true;['#write','#dice','#fix','#save'].forEach(q=>$(q).disabled=false);$('#check').textContent='';check();load()}
+const TROUBLE=['Der bliver leveret hundrede af noget, ingen vil betale for','Strømmen går midt i en sætning','En kop er gået i stykker, og ingen vil sige hvem','Nogen har låst sig inde i studiet','Der er en ny lampe','Den forkerte sang bliver ved med at spille','Nogen har fødselsdag, og ingen har sagt det til ham','Der er kun én stol tilbage','En måge er kommet ind','Mikrofonen har været tændt hele tiden','Nogen har sagt op ved en fejl','Der er røg, men ingen vil indrømme det','De skal være helt stille i ét minut','En lytter ringer ind og spørger om vej'];
+$('#write').onclick=()=>write();$('#fix').onclick=()=>{if(!$('#text').value.trim())return toast('Der er ikke noget at rette endnu.');if(!$('#change').value.trim())return toast('Skriv, hvad der skal laves om.');write($('#change').value)};$('#stop').onclick=()=>ctl&&ctl.abort();
+$('#dice').onclick=()=>{const n=F.map(f=>f.name).sort(()=>Math.random()-.5).slice(0,2+(Math.random()<.4));pick(n);$('#idea').value=TROUBLE[Math.floor(Math.random()*TROUBLE.length)];write()};
+$('#text').oninput=()=>{dirty=true;check()};
+$('#save').onclick=async()=>{const w=who(),t=$('#text').value;const r=await act('gem',{id,title:$('#title').value,idea:$('#idea').value,who:w,text:t});if(!r)return;id=r.id;dirty=false;await load();
+ const u=$('#sug');$('#sugbox').hidden=false;u.replaceChildren(el('li','Læser scenen igennem …','dim'));const m=await act('husk',{who:w,text:t,model:$('#model').value},true);const f=m&&m.found||[];
+ u.replaceChildren(...f.map(x=>{const li=el('li'),d=el('div'),i=el('input');i.type='text';i.value=x.hvad;i.setAttribute('aria-label','Minde');d.append(i,el('small',x.hvem.join(', ')+(x['åben']?'. Ikke løst endnu':'. Overstået')));li.append(d,btn('Husk',async()=>{if(await act('minde',{what:i.value,who:x.hvem,on:x['åben']})){li.remove();load();if(!u.children.length)$('#sugbox').hidden=true}}),btn('Nej',()=>{li.remove();if(!u.children.length)$('#sugbox').hidden=true}));return li}));if(!f.length)u.replaceChildren(el('li','Intet særligt. Du kan selv skrive noget under "Det er sket".','dim'))};
+$('#addmem').onclick=async()=>{if(await act('minde',{what:$('#what').value,who:who(),on:true})){$('#what').value='';load()}};
+function edit(file,text){figfile=file;$('#figtext').value=text;$('#figbox').hidden=false;$('#figtext').focus()}
+$('#newfig').onclick=()=>edit('','navn: \nhvem: \nkan ikke: \ntaler: \nreplikker:\n- \n- \n- ');$('#closefig').onclick=()=>$('#figbox').hidden=true;
+$('#savefig').onclick=async()=>{if(await act('figur',{file:figfile,text:$('#figtext').value})){$('#figbox').hidden=true;load()}};
+$('#saveaddr').onclick=async()=>{if(await act('adresse',{address:$('#addr').value}))brain()};$('#look').onclick=brain;
+addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});load().then(brain);
+</script></body></html>

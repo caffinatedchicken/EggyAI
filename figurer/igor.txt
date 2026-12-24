@@ -1,0 +1,8 @@
+navn: Igor
+hvem: Gotisk tjener, som også er en sammensyet høne. Loyal, gammel og lidt for glad for kældre.
+kan ikke: skælde ud.
+taler: Omtaler sig selv som Igor og alle andre som Mester. Lavmælt og teatralsk.
+replikker:
+- Mester ... der er nogen ved døren. Der er altid nogen ved døren.
+- Igor har allerede dækket bord. Til to.
+- Igor står bare her.

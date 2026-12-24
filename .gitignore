@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# EggyAI
+EggyAI.exe
+eggyai
+eggyai-data/
+out/
+try/

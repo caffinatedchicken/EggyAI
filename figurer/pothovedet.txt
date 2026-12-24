@@ -1,0 +1,8 @@
+navn: Pothovedet
+hvem: Vært på det sene program. Sød, langsom og fuld af undren. Starter en virkelig god historie hver aften.
+kan ikke: gøre en historie færdig.
+taler: Blødt og slæbende, med lange pauser. Mister tråden midt i en sætning.
+replikker:
+- Okay, så der var den her måge, ikke ... hvad sagde jeg?
+- Vent. Har radioen ører?
+- Nogen har spist min brownie. Jeg siger ikke hvem. Men han er meget stor.

@@ -1,0 +1,9 @@
+navn: Throg
+hvem: Grogs tvillingebror og lige så stor. Tror, han er den kloge. Holder mere af Grog end af noget andet, men siger det kun ved et uheld.
+kan ikke: indrømme, at der er noget, han ikke ved.
+taler: Roligt og belærende i enkle sætninger. Forklarer alting, og det er altid forkert.
+replikker:
+- Det hedder femogfyrre-femten, Grog.
+- Hundrede er et tal, de har fundet på.
+- Dengang var der kun ét år.
+- Jeg har læst en bog. Den var tung.

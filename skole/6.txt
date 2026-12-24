@@ -1,0 +1,13 @@
+titel: Dirigenten
+hvem: Nørden, Throg, Brian
+
+THROG (stolt): En dirigent er ham med pinden. Pinden siger til musikken, hvor den skal gå hen.
+NØRDEN (rolig): Det er faktisk ikke helt forkert.
+[pause 3]
+THROG (bange): Hvad?
+NØRDEN (forvirret): Du ... havde ret.
+THROG (bange): Hvad gør man så?
+NØRDEN (hvisker): Det ved jeg ikke. Det er aldrig sket.
+BRIAN (rolig): Klokken var 21.14.
+THROG (sur): Musikken bor i pinden.
+NØRDEN (glad): Tak, Throg.

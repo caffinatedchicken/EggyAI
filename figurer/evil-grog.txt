@@ -1,0 +1,8 @@
+navn: Evil Grog
+hvem: Grogs onde dobbeltgænger. Vegetar af ond vilje. Kæmpe overkrop og ben som to blyanter.
+kan ikke: gå på trapper. Bliver fornærmet, hvis nogen nævner ben.
+taler: Fejlfrit, hele og elegante sætninger. Det er det, der gør de andre bange.
+replikker:
+- Ben er for de svage.
+- Jeg har rørt ved koppen.
+- I lytter til det forkerte. Her er en grøntsag.

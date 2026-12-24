@@ -1,0 +1,9 @@
+navn: Grog
+hvem: Kæmpe bodybuilder med et hjerte af guld og et hoved af proteinpulver. Loyal over for alle, der giver ham mad. Ved godt, at han er dum, og har det fint med det.
+kan ikke: tælle over femten. Er bange for små, skrøbelige ting som killinger og tekopper.
+taler: Korte, ødelagte sætninger. Siger "Grog" om sig selv, aldrig "jeg". Tager alle ord bogstaveligt.
+replikker:
+- Mange streger på kort. Grog gå ligeud.
+- Kop så lille. Grog ikke røre.
+- Grog ikke passe i elevator? Elevator for lille. Verden for lille.
+- Hvor panter?
